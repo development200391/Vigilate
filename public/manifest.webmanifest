@@ -1,0 +1,14 @@
+{
+  "name": "Vigilate: Jalanan Indonesia",
+  "short_name": "Vigilate",
+  "lang": "id",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#15131c",
+  "theme_color": "#15131c",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "name": "vigilate",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Vigilate: pertarungan kendaraan di jalanan Indonesia (HP + desktop, bot + online)",
+  "scripts": {
+    "dev": "vite --host",
+    "typecheck": "tsc",
+    "build": "tsc && vite build && vite build --config vite.server.config.ts",
+    "start": "node dist-server/server.mjs",
+    "sim": "tsx tools/sim.ts",
+    "test:net": "tsx tools/nettest.ts",
+    "test": "playwright test",
+    "inspect:canvas": "node scripts/inspect-threejs-canvas.mjs"
+  },
+  "dependencies": {
+    "@fontsource/barlow-condensed": "^6.0.2",
+    "@fontsource/bungee": "^6.0.2",
+    "qrcode-generator": "^2.0.4",
+    "three": "^0.184.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.60.0",
+    "@types/node": "^25.9.0",
+    "@types/pngjs": "^6.0.5",
+    "@types/three": "^0.184.1",
+    "@types/ws": "^8.18.1",
+    "pngjs": "^7.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.13"
+  }
+}

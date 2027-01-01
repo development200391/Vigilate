@@ -1,0 +1,156 @@
+// Semua angka keseimbangan game ada di sini. Ubah file ini untuk menyetel rasa game.
+
+export const MAX_PLAYERS = 6;
+export const DT = 1 / 60;
+
+export const RULES = {
+  gravity: 20,
+  countdown: 3.5,
+  matchTime: 300,
+  killGoal: 10,
+  endTime: 12,
+  respawn: 3,
+  spawnShield: 2.5,
+  gunRange: 75,
+  gunDamage: 1.7,
+  gunInterval: 0.1,
+  gunCone: 0.24,
+  gunHeat: 0.042,
+  gunCool: 0.24,
+  pickupRespawn: 12,
+  repair: 35,
+  specialPerSec: 3.2,
+  specialPerDamage: 0.7,
+  turboDrain: 30,
+  turboRegen: 11,
+} as const;
+
+export const WEAPON = { rocket: 0, homing: 1, mine: 2 } as const;
+export const WEAPONS = [
+  { name: 'Roket petasan', short: 'Roket', pickup: 5, max: 15, start: 3, cooldown: 0.45 },
+  { name: 'Petasan kejar', short: 'Kejar', pickup: 3, max: 9, start: 1, cooldown: 0.7 },
+  { name: 'Tabung melon', short: 'Ranjau', pickup: 3, max: 9, start: 1, cooldown: 0.6 },
+] as const;
+
+export const PICKUP = { rocket: 0, homing: 1, mine: 2, repair: 3, turbo: 4 } as const;
+export const PICKUP_NAMES = ['Roket petasan', 'Petasan kejar', 'Tabung melon', 'Servis bengkel', 'Jamu kuat'];
+
+export const PROJ = { rocket: 0, homing: 1, mine: 2, tire: 3, barrel: 4, durian: 5, smoke: 6 } as const;
+
+export type SpecialKind = 'tire' | 'smoke' | 'barrels' | 'telolet' | 'durian';
+
+export interface VehicleDef {
+  name: string;
+  driver: string;
+  blurb: string;
+  special: SpecialKind;
+  specialName: string;
+  specialHint: string;
+  mass: number;
+  hp: number;
+  accel: number;
+  maxSpeed: number;
+  turn: number;
+  grip: number;
+  /** Setengah ukuran bodi: lebar, tinggi, panjang */
+  hw: number;
+  hh: number;
+  hl: number;
+  /** Tinggi titik pusat dari tanah saat diam */
+  ride: number;
+  wheelR: number;
+  wheelX: number;
+  wheelF: number;
+  wheelB: number;
+  pitch: number;
+  stats: { speed: number; armor: number; power: number };
+}
+
+export const VEHICLES: readonly VehicleDef[] = [
+  {
+    name: 'Angkot', driver: 'Bang Jali',
+    blurb: 'Serba bisa. Ngetem di mana saja, nyerang dari mana saja.',
+    special: 'tire', specialName: 'Ban serep', specialHint: 'Ban menggelinding mengejar musuh',
+    mass: 1.5, hp: 118, accel: 19, maxSpeed: 31, turn: 2.35, grip: 6.5,
+    hw: 0.95, hh: 0.95, hl: 2.1, ride: 1.05, wheelR: 0.38, wheelX: 0.82, wheelF: 1.3, wheelB: -1.3,
+    pitch: 1, stats: { speed: 3, armor: 3, power: 3 },
+  },
+  {
+    name: 'Bajaj', driver: 'Mpok Siti',
+    blurb: 'Kecil dan lincah. Beloknya cuma dia dan Tuhan yang tahu.',
+    special: 'smoke', specialName: 'Asap knalpot', specialHint: 'Jejak asap yang melukai dan memperlambat',
+    mass: 0.8, hp: 98, accel: 25, maxSpeed: 36, turn: 3, grip: 7.5,
+    hw: 0.72, hh: 0.88, hl: 1.4, ride: 0.98, wheelR: 0.3, wheelX: 0.6, wheelF: 0.95, wheelB: -0.85,
+    pitch: 1.55, stats: { speed: 5, armor: 1, power: 3 },
+  },
+  {
+    name: 'Truk oleng', driver: 'Cak Ndut',
+    blurb: 'Berat dan bandel. Muatannya sering jatuh ke muka orang.',
+    special: 'barrels', specialName: 'Muatan tumpah', specialHint: 'Menjatuhkan drum peledak ke belakang',
+    mass: 3.1, hp: 134, accel: 15, maxSpeed: 27.5, turn: 1.95, grip: 5.2,
+    hw: 1.25, hh: 1.45, hl: 3.5, ride: 1.5, wheelR: 0.52, wheelX: 1.06, wheelF: 2.25, wheelB: -2,
+    pitch: 0.68, stats: { speed: 2, armor: 4, power: 5 },
+  },
+  {
+    name: 'Bus malam', driver: 'Uda Rizal',
+    blurb: 'Raja jalur lintas. Sekali klakson, satu kampung minggir.',
+    special: 'telolet', specialName: 'Klakson telolet', specialHint: 'Gelombang suara yang melempar musuh di sekitar',
+    mass: 3.6, hp: 140, accel: 14, maxSpeed: 29, turn: 1.75, grip: 5.6,
+    hw: 1.3, hh: 1.5, hl: 4.5, ride: 1.55, wheelR: 0.52, wheelX: 1.1, wheelF: 3, wheelB: -2.6,
+    pitch: 0.6, stats: { speed: 2, armor: 5, power: 3 },
+  },
+  {
+    name: 'Pikap sayur', driver: 'Kang Dadang',
+    blurb: 'Berangkat subuh bawa durian, pulang bawa kemenangan.',
+    special: 'durian', specialName: 'Hujan durian', specialHint: 'Lima durian jatuh di sekitar target',
+    mass: 1.8, hp: 134, accel: 20, maxSpeed: 32.5, turn: 2.25, grip: 5.9,
+    hw: 0.95, hh: 0.9, hl: 2.35, ride: 1, wheelR: 0.4, wheelX: 0.84, wheelF: 1.5, wheelB: -1.4,
+    pitch: 0.9, stats: { speed: 4, armor: 3, power: 4 },
+  },
+];
+
+export const BTN = { gun: 1, fire: 2, special: 4, turbo: 8, handbrake: 16, horn: 32 } as const;
+
+export interface InputCmd {
+  steer: number; // -1 kiri .. 1 kanan
+  throttle: number; // -1 mundur .. 1 maju
+  btn: number;
+  weapon: number;
+}
+
+export const emptyCmd = (): InputCmd => ({ steer: 0, throttle: 0, btn: 0, weapon: 0 });
+export const packAxis = (v: number): number => (Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(1, v)) * 127) : 0);
+/** Dibulatkan persis seperti saat dikirim lewat jaringan, supaya prediksi klien cocok dengan server. */
+export const quantize = (c: InputCmd): InputCmd => ({
+  steer: packAxis(c.steer) / 127,
+  throttle: packAxis(c.throttle) / 127,
+  btn: c.btn & 255,
+  weapon: c.weapon >= 0 && c.weapon < WEAPONS.length ? c.weapon | 0 : 0,
+});
+
+export const EV = {
+  shot: 0, launch: 1, explode: 2, hit: 3, kill: 4, pickup: 5, smash: 6, telolet: 7,
+  respawn: 8, land: 9, clang: 10, special: 11, horn: 12, empty: 13, start: 14, end: 15,
+} as const;
+
+/** Kejadian dari simulasi untuk efek, suara, dan HUD. Arti a/b/v tergantung jenis. */
+export interface SimEvent {
+  t: number;
+  a: number;
+  b: number;
+  v: number;
+  x: number;
+  y: number;
+  z: number;
+  x2: number;
+  y2: number;
+  z2: number;
+}
+
+export const DIFFICULTY = [
+  { name: 'Santai', aim: 0.16, react: 0.9, damage: 0.55, fireRate: 0.45 },
+  { name: 'Jago', aim: 0.09, react: 0.5, damage: 0.8, fireRate: 0.75 },
+  { name: 'Ganas', aim: 0.04, react: 0.25, damage: 1, fireRate: 1 },
+] as const;
+
+export const BOT_NAMES = ['Mas Bro', 'Pakde Kumis', 'Neng Ayu', 'Ucok', 'Daeng', 'Mbah Gas', 'Aa Gondrong', 'Cik Lela'];

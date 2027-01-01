@@ -5,7 +5,9 @@ import type { Pose } from '../net/session';
 
 /** Semua suara disintesis langsung, tanpa file audio. */
 export class Sfx {
-  private ctx: AudioContext | null = null;
+  ctx: AudioContext | null = null;
+  /** Dipanggil sekali saat suara mulai boleh bunyi */
+  onReady: ((ctx: AudioContext) => void) | null = null;
   private master!: GainNode;
   private noise!: AudioBuffer;
   private engines = new Map<number, { o1: OscillatorNode; o2: OscillatorNode; f: BiquadFilterNode; g: GainNode; pan: StereoPannerNode }>();
@@ -35,6 +37,7 @@ export class Sfx {
       this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const d = this.noise.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      this.onReady?.(ctx);
     } catch {
       this.ctx = null;
     }
@@ -104,11 +107,12 @@ export class Sfx {
     return { v: Math.max(0, 1 - d / range) ** 1.7, p: d < 3 ? 0 : (dx * this.rx + dz * this.rz) / d };
   }
 
-  ui(kind: 'tap' | 'back' | 'go' | 'count' | 'start' | 'win' | 'lose'): void {
+  ui(kind: 'tap' | 'back' | 'go' | 'count' | 'start' | 'win' | 'lose' | 'goal'): void {
     if (!this.ctx) return;
     if (kind === 'tap') this.tone('square', 520, 620, 0.06, 0.12);
     else if (kind === 'back') this.tone('square', 420, 300, 0.07, 0.12);
     else if (kind === 'go') [392, 523, 659].forEach((f, i) => this.tone('square', f, f, 0.1, 0.12, 0, i * 0.06));
+    else if (kind === 'goal') [784, 988, 1175, 1568].forEach((f, i) => this.tone('triangle', f, f, 0.16, 0.2, 0, i * 0.07));
     else if (kind === 'count') this.tone('square', 440, 440, 0.16, 0.2);
     else if (kind === 'start') this.tone('square', 880, 880, 0.42, 0.22);
     else if (kind === 'win') [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone('square', f, f, 0.15, 0.16, 0, i * 0.13));
@@ -119,7 +123,7 @@ export class Sfx {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const { v, p } = this.place(e.x, e.z, e.t === EV.explode || e.t === EV.kill || e.t === EV.telolet ? 130 : 75);
-    if (v < 0.015 && e.t !== EV.start && e.t !== EV.end) return;
+    if (v < 0.015 && e.t !== EV.start && e.t !== EV.end && e.t !== EV.wave) return;
     const r = 0.92 + Math.random() * 0.16;
     switch (e.t) {
       case EV.shot:
@@ -159,11 +163,21 @@ export class Sfx {
       case EV.pickup:
         if (e.a === localId) [523, 784, 1047].forEach((f, i) => this.tone('square', f * (e.b === 3 ? 0.84 : 1), f, 0.08, 0.14, 0, i * 0.055));
         break;
+      case EV.scrap:
+        if (e.a === localId) { const f = 1180 + Math.random() * 120; this.tone('triangle', f, f, 0.05, 0.2); this.tone('triangle', f * 1.5, f * 1.5, 0.12, 0.18, 0, 0.05); }
+        break;
+      case EV.fling:
+        this.burst(0.7, 300, 2600, 0.6 * v, p, 'bandpass', 1); this.tone('sine', 90, 36, 0.5, 0.7 * v, p);
+        break;
+      case EV.wave:
+        if (e.b === 1) [523, 659, 784].forEach((f, i) => this.tone('square', f, f, 0.12, 0.12, 0, i * 0.1));
+        else if (e.b === 2) for (let i = 0; i < 3; i++) this.tone('sawtooth', 220, 165, 0.34, 0.16, 0, i * 0.42, 0.03);
+        break;
       case EV.land:
         this.burst(0.18, 420, 90, Math.min(0.7, e.v / 16) * v, p);
         break;
       case EV.horn: {
-        const f = [420, 620, 260, 230, 380][Math.round(e.b)] ?? 400;
+        const f = [420, 620, 260, 230, 380, 700, 520][Math.round(e.b)] ?? 400;
         for (const q of [f, f * 1.26]) this.tone('sawtooth', q, q, 0.34, 0.13 * v, p, 0, 0.02);
         break;
       }
@@ -176,6 +190,9 @@ export class Sfx {
       }
       case EV.special:
         if (e.b === 1) this.burst(1.1, 500, 1800, 0.45 * v, p, 'lowpass', 2);
+        else if (e.b === 5) for (let i = 0; i < 2; i++) { // kukuruyuk
+          [[620, 900, 0.1], [900, 880, 0.1], [860, 1180, 0.16], [1180, 640, 0.34]].reduce((at, [a, b, d]) => { this.tone('sawtooth', a * r, b * r, d, 0.13 * v, p, at, 0.01); return at + d * 0.92; }, i * 0.9);
+        } else if (e.b === 6) { const s = [784, 988, 880, 1175, 988, 1319, 1175, 1568, 1319, 1568, 1760, 1568]; s.forEach((f, i) => { this.tone('triangle', f, f, 0.2, 0.2 * v, p, i * 0.2); this.tone('sine', f * 2, f * 2, 0.1, 0.08 * v, p, i * 0.2); }); }
         else if (e.b !== 3) { this.tone('sawtooth', 180, 520, 0.3, 0.2 * v, p); this.burst(0.3, 600, 2000, 0.35 * v, p, 'bandpass', 1); }
         break;
       case EV.empty:

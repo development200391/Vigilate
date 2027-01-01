@@ -1,9 +1,10 @@
 import { Arena } from './arena';
 import { stepBot, BotBrain } from './bot';
-import type { InputCmd, SimEvent } from './defs';
-import { BOT_NAMES, BTN, DIFFICULTY, DT, emptyCmd, EV, MAX_PLAYERS, PICKUP, PROJ, RULES, VEHICLES, WEAPON, WEAPONS } from './defs';
+import type { InputCmd, Kit, SimEvent } from './defs';
+import { BOT_NAMES, BTN, CAUSE, COMMON, DIFFICULTY, DT, emptyCmd, EV, MAX_PLAYERS, PICKUP, PROJ, RULES, SCRAP, tune, VEHICLES, WEAPON, WEAPONS } from './defs';
 import { clamp, clamp01, Rng, V3, wrapPi } from './math';
 import { collideVehicles, stepVehicle, Vehicle } from './vehicle';
+import { Waves } from './waves';
 
 export interface Projectile {
   id: number;
@@ -26,7 +27,9 @@ const SPLASH: Record<number, { dmg: number; radius: number; push: number }> = {
   [PROJ.tire]: { dmg: 36, radius: 4.5, push: 14 },
   [PROJ.barrel]: { dmg: 22, radius: 6, push: 11 },
   [PROJ.durian]: { dmg: 22, radius: 5.4, push: 8 },
+  [PROJ.rooster]: { dmg: 14, radius: 3.6, push: 8 },
 };
+const CAUSE_OF: Record<number, number> = { [PROJ.rocket]: CAUSE.rocket, [PROJ.homing]: CAUSE.homing, [PROJ.mine]: CAUSE.mine };
 
 const a = new V3();
 const b = new V3();
@@ -48,6 +51,8 @@ export class World {
   phaseT: number = RULES.countdown;
   winner = -1;
   difficulty = 1;
+  /** Mode Bertahan; null = duel biasa */
+  waves: Waves | null = null;
   rng: Rng;
   private nextId = 1;
   private readonly cmds: InputCmd[] = [];
@@ -70,12 +75,15 @@ export class World {
 
   // ---------- pertandingan ----------
 
-  addPlayer(id: number, name: string, def: number, isBot: boolean): Vehicle {
+  addPlayer(id: number, name: string, def: number, isBot: boolean, kit?: Kit): Vehicle {
     const v = this.vehicles[id];
     v.active = true;
     v.isBot = isBot;
     v.name = name;
-    v.setDef(def);
+    v.team = id;
+    v.boss = false;
+    if (kit) v.setDef(def, tune(VEHICLES[def], { kit }), kit);
+    else v.setDef(def);
     v.kills = v.deaths = 0;
     v.special = 35;
     this.respawn(v, true);
@@ -94,8 +102,8 @@ export class World {
     for (const v of this.vehicles) {
       if (count >= total) break;
       if (v.active) continue;
-      const free = VEHICLES.map((_, i) => i).filter((i) => !used.has(i));
-      const def = free.length ? this.rng.pick(free) : this.rng.int(VEHICLES.length);
+      const free = VEHICLES.map((_, i) => i).filter((i) => i < COMMON && !used.has(i));
+      const def = free.length ? this.rng.pick(free) : this.rng.int(COMMON);
       used.add(def);
       const name = names.splice(this.rng.int(names.length), 1)[0] ?? 'Bot';
       this.addPlayer(v.id, name, def, true);
@@ -120,6 +128,14 @@ export class World {
       v.alive = false;
     }
     for (const v of this.vehicles) if (v.active) this.respawn(v, true);
+    this.waves?.reset();
+  }
+
+  /** Mode Bertahan: semua kursi selain pemain dipakai gelombang musuh. */
+  startWaves(): void {
+    this.waves = new Waves(this);
+    for (const v of this.vehicles) if (v.id) v.active = false;
+    this.startMatch();
   }
 
   private resetProps(): void {
@@ -138,7 +154,7 @@ export class World {
     return this.vehicles.filter((v) => v.active).sort((x, y) => y.kills - x.kills || x.deaths - y.deaths || x.id - y.id);
   }
 
-  private respawn(v: Vehicle, silent = false): void {
+  respawn(v: Vehicle, silent = false): void {
     // pilih titik paling jauh dari musuh, dengan sedikit acak
     let best = -1;
     let score = -1;
@@ -171,7 +187,7 @@ export class World {
     this.phaseT -= dt;
     if (this.phase === 0 && this.phaseT <= 0) {
       this.phase = 1;
-      this.phaseT = RULES.matchTime;
+      this.phaseT = this.waves ? 1e6 : RULES.matchTime;
       this.emit(EV.start, 0, 0, 0, a.set(0, 0, 0));
     } else if (this.phase === 1 && this.phaseT <= 0) this.finish();
 
@@ -197,7 +213,10 @@ export class World {
       this.tickTimers(v, dt);
       if (!v.alive) {
         v.respawnT -= dt;
-        if (v.respawnT <= 0 && this.phase === 1) this.respawn(v);
+        if (v.respawnT <= 0 && this.phase === 1) {
+          if (!this.waves || this.waves.mayRespawn(v)) this.respawn(v);
+          else if (v.team === 1) v.active = false;
+        }
         continue;
       }
       stepVehicle(v, cmd, this.arena, this.propAlive, dt, this.hooks);
@@ -213,13 +232,14 @@ export class World {
     }
     this.stepProjectiles(dt);
     this.stepPickups(dt);
+    if (play) this.waves?.step(dt);
   }
 
-  private finish(): void {
+  finish(): void {
     if (this.phase === 2) return;
     this.phase = 2;
     this.phaseT = RULES.endTime;
-    this.winner = this.ranking()[0]?.id ?? -1;
+    this.winner = this.waves ? -1 : (this.ranking()[0]?.id ?? -1);
     this.emit(EV.end, Math.max(0, this.winner), 0, 0, a.set(0, 0, 0));
   }
 
@@ -233,14 +253,14 @@ export class World {
     v.lastHitT = Math.max(0, v.lastHitT - dt);
     v.heat = clamp01(v.heat - RULES.gunCool * dt);
     if (v.overheated && v.heat < 0.25) v.overheated = false;
-    if (this.phase === 1) v.special = Math.min(100, v.special + RULES.specialPerSec * dt);
+    if (this.phase === 1) v.special = Math.min(100, v.special + RULES.specialPerSec * v.def.charge * dt);
   }
 
   private readonly hooks = {
     smash: (i: number, v: Vehicle, speed: number): void => this.breakProp(i, v.id, speed),
     bump: (v: Vehicle, speed: number, x: number, y: number, z: number): void => {
       this.emit(EV.clang, v.id, 0, speed, a.set(x, y, z));
-      if (speed > 17) this.damage(v, (speed - 17) * 0.35, -1, v.p);
+      if (speed > 17) this.damage(v, (speed - 17) * 0.35, -1, a, CAUSE.crash);
     },
     land: (v: Vehicle, speed: number): void => {
       if (speed > 5) this.emit(EV.land, v.id, 0, speed, v.p);
@@ -249,7 +269,7 @@ export class World {
 
   private readonly onRam = (x: Vehicle, y: Vehicle, speed: number, px: number, py: number, pz: number): void => {
     this.emit(EV.clang, x.id, y.id, speed, a.set(px, py, pz));
-    if (speed < 10) return;
+    if (speed < 10 || x.team === y.team) return;
     const base = (speed - 8) * 0.75;
     // akar massa: yang berat tetap unggul, tapi yang ringan tidak langsung hancur
     const mx = Math.sqrt(x.def.mass);
@@ -260,8 +280,8 @@ export class World {
     const ax = Math.max(0, x.v.dot(n));
     const ay = Math.max(0, -y.v.dot(n));
     const share = (ax + 1) / (ax + ay + 2);
-    this.damage(y, base * 2 * (mx / tot) * (0.35 + share), x.id, x.p);
-    this.damage(x, base * 2 * (my / tot) * (1.35 - share), y.id, y.p);
+    this.damage(y, base * 2 * (mx / tot) * (0.35 + share) * x.def.dmg, x.id, x.p, CAUSE.ram);
+    this.damage(x, base * 2 * (my / tot) * (1.35 - share) * y.def.dmg, y.id, y.p, CAUSE.ram);
   };
 
   // ---------- senjata ----------
@@ -273,7 +293,7 @@ export class World {
     let best = -1;
     let score = Infinity;
     for (const o of this.vehicles) {
-      if (o === v || !o.active || !o.alive) continue;
+      if (o.team === v.team || !o.active || !o.alive) continue;
       const dx = o.p.x - v.p.x;
       const dz = o.p.z - v.p.z;
       const dist = Math.hypot(dx, dz);
@@ -307,7 +327,7 @@ export class World {
 
     if (cmd.btn & BTN.horn && v.hornT <= 0) {
       v.hornT = 0.7;
-      this.emit(EV.horn, v.id, 0, 0, v.p);
+      this.emit(EV.horn, v.id, v.defIdx, 0, v.p);
     }
     if (cmd.btn & BTN.gun && v.cdGun <= 0 && !v.overheated) this.fireGun(v);
     if (cmd.btn & BTN.fire && v.cdFire <= 0) {
@@ -336,6 +356,45 @@ export class World {
         this.spawnProj(PROJ.smoke, v.id, a, dir.set(0, 0.25, 0), 5);
       }
     }
+    if (v.vortexT > 0) this.stepVortex(v, dt);
+  }
+
+  /** Komidi putar: sedot musuh sambil memutar mereka, lalu lempar di akhir. */
+  private stepVortex(v: Vehicle, dt: number): void {
+    v.vortexT -= dt;
+    const last = v.vortexT <= 0;
+    if (last) this.emit(EV.fling, v.id, 0, 12, v.p);
+    for (const o of this.vehicles) {
+      if (o.team === v.team || !o.active || !o.alive) continue;
+      dir.copy(v.p).sub(o.p);
+      dir.y = 0;
+      const dist = dir.len();
+      if (dist > 20) continue;
+      dir.norm();
+      const soft = 1 / Math.sqrt(o.def.mass);
+      if (last) {
+        if (dist > 12) continue;
+        o.v.addS(dir, -19 * soft);
+        o.v.y += 7.5 * soft;
+        o.w.y += this.rng.range(-4, 4);
+        this.damage(o, 15 * v.def.dmg * this.botDamage(v.id), v.id, v.p, CAUSE.special);
+        continue;
+      }
+      // makin dekat makin berputar, makin jauh makin tersedot
+      const pull = 62 * soft * clamp01((dist - 4) / 9);
+      o.v.addS(dir, pull * dt);
+      const k = clamp01(1 - dist / 14);
+      o.v.x += dir.z * 46 * k * soft * dt;
+      o.v.z -= dir.x * 46 * k * soft * dt;
+      o.w.y += 9 * k * dt;
+      o.slowT = Math.max(o.slowT, 0.25);
+      if (dist < 11 && (this.tick + o.id) % 15 === 0) this.damage(o, 4.2 * v.def.dmg * this.botDamage(v.id), v.id, v.p, CAUSE.special);
+    }
+  }
+
+  /** Pengali kerusakan dari bot sesuai tingkat kesulitan. */
+  private botDamage(id: number): number {
+    return id >= 0 && this.vehicles[id].isBot ? DIFFICULTY[this.difficulty].damage : 1;
   }
 
   private fireGun(v: Vehicle): void {
@@ -364,7 +423,7 @@ export class World {
       this.emit(EV.shot, v.id, hit ? t.id : 255, hit ? 1 : 0, muzzle, end);
       if (hit) {
         const fall = 1 - 0.45 * clamp01((dist - 25) / 50);
-        this.damage(t, RULES.gunDamage * fall * (diff ? diff.damage : 1), v.id, v.p);
+        this.damage(t, RULES.gunDamage * fall * (diff ? diff.damage : 1) * v.def.dmg, v.id, v.p, CAUSE.gun);
         t.v.addS(dir, 0.25 / t.def.mass);
       }
       return;
@@ -378,7 +437,7 @@ export class World {
     const prop = this.arena.hitProp;
     end.copy(muzzle).addS(dir, RULES.gunRange * k);
     this.emit(EV.shot, v.id, 255, k < 1 ? 1 : 0, muzzle, end);
-    if (prop >= 0) this.hitProp(prop, RULES.gunDamage * 1.6, v.id);
+    if (prop >= 0) this.hitProp(prop, RULES.gunDamage * 1.6 * v.def.dmg, v.id);
   }
 
   private spawnProj(type: number, owner: number, p: V3, v: V3, ttl: number, target = -1): Projectile {
@@ -449,7 +508,7 @@ export class World {
     } else if (kind === 'telolet') {
       this.emit(EV.telolet, v.id, 0, 22, v.p);
       for (const o of this.vehicles) {
-        if (o === v || !o.active || !o.alive) continue;
+        if (o.team === v.team || !o.active || !o.alive) continue;
         const dist = o.p.dist(v.p);
         if (dist > 22) continue;
         const k = 1 - (dist / 22) * 0.6;
@@ -460,11 +519,25 @@ export class World {
         o.v.y += 7 * k;
         o.w.y += this.rng.range(-3, 3);
         o.slowT = Math.max(o.slowT, 1.2);
-        this.damage(o, 25 * k, v.id, v.p);
+        this.damage(o, 25 * k * v.def.dmg * this.botDamage(v.id), v.id, v.p, CAUSE.special);
       }
       for (let i = 0; i < this.arena.props.length; i++) {
         const p = this.arena.props[i];
         if (p.smash && this.propAlive[i] && Math.hypot(p.x - v.p.x, p.z - v.p.z) < 15) this.breakProp(i, v.id, 14);
+      }
+    } else if (kind === 'vortex') {
+      v.vortexT = 2.6;
+    } else if (kind === 'rooster') {
+      // tiap ayam memilih musuh berbeda kalau ada
+      const foes = this.vehicles.filter((o) => o.team !== v.team && o.active && o.alive).sort((x, y) => x.p.dist(v.p) - y.p.dist(v.p));
+      for (let i = 0; i < 3; i++) {
+        const s = (i - 1) * 0.55;
+        dir.set(fwd.x * Math.cos(s) + fwd.z * Math.sin(s), 0, fwd.z * Math.cos(s) - fwd.x * Math.sin(s));
+        a.copy(v.p).addS(dir, v.def.hl + 0.5);
+        a.y += 0.5;
+        dir.mul(17 + Math.max(0, v.v.dot(fwd)) * 0.7);
+        dir.y = 6;
+        this.spawnProj(PROJ.rooster, v.id, a, dir, 6.5 + i * 0.3, foes.length ? foes[i % foes.length].id : -1);
       }
     } else {
       const id = this.findTarget(v, 1.6, 75, false);
@@ -503,15 +576,16 @@ export class World {
       p.p.addS(p.v, dt);
       if (p.age > 0.25) {
         for (const o of this.vehicles) {
-          if (!o.active || !o.alive || o.id === p.owner) continue;
+          if (!o.active || !o.alive || this.sameTeam(p.owner, o)) continue;
           if (o.p.dist(p.p) < 3.2 + o.def.hw) {
             o.slowT = Math.max(o.slowT, 0.5);
-            if ((this.tick + p.id) % 12 === 0) this.damage(o, 3.6, p.owner, p.p);
+            if ((this.tick + p.id) % 12 === 0) this.damage(o, 3.6 * this.vehicles[p.owner].def.dmg * this.botDamage(p.owner), p.owner, p.p, CAUSE.special);
           }
         }
       }
       return p.ttl > 0;
     }
+    if (p.type === PROJ.scrap) return this.stepScrap(p, dt);
     const armed = p.age > (p.type === PROJ.mine ? 0.7 : p.type === PROJ.barrel ? 0.35 : 0);
     const ground = this.arena.ground(p.p.x, p.p.z, p.p.y + 1);
     const target = p.target >= 0 ? this.vehicles[p.target] : null;
@@ -527,19 +601,20 @@ export class World {
         dir.mul(1 - k).addS(a, k).norm();
       }
       p.v.copy(dir).mul(speed);
-    } else if (p.type === PROJ.tire) {
+    } else if (p.type === PROJ.tire || p.type === PROJ.rooster) {
+      const hen = p.type === PROJ.rooster;
       if (target?.alive && target.active) {
         const want = Math.atan2(target.p.x - p.p.x, target.p.z - p.p.z);
         const cur = Math.atan2(p.v.x, p.v.z);
-        const next = cur + clamp(wrapPi(want - cur), -3.2 * dt, 3.2 * dt);
-        const sp = Math.min(36, Math.hypot(p.v.x, p.v.z) + 16 * dt);
+        const next = cur + clamp(wrapPi(want - cur), hen ? -5 * dt : -3.2 * dt, hen ? 5 * dt : 3.2 * dt);
+        const sp = Math.min(hen ? 33 : 36, Math.hypot(p.v.x, p.v.z) + 16 * dt);
         p.v.x = Math.sin(next) * sp;
         p.v.z = Math.cos(next) * sp;
       }
       p.v.y -= RULES.gravity * dt;
       if (p.p.y < ground + 0.5) {
         p.p.y = ground + 0.5;
-        p.v.y = Math.max(p.v.y * -0.35, 0);
+        p.v.y = hen ? 3.6 : Math.max(p.v.y * -0.35, 0); // ayam berlari sambil melompat
       }
     } else if (p.type === PROJ.mine || p.type === PROJ.barrel) {
       p.v.y -= RULES.gravity * dt;
@@ -560,7 +635,8 @@ export class World {
     // kena kendaraan
     for (const o of this.vehicles) {
       if (!o.active || !o.alive) continue;
-      if (o.id === p.owner && (!armed || p.age < (p.type === PROJ.mine ? 1.6 : 0.8) || p.type === PROJ.homing || p.type === PROJ.tire || p.type === PROJ.rocket)) continue;
+      if (o.id !== p.owner && this.sameTeam(p.owner, o)) continue;
+      if (o.id === p.owner && (!armed || p.age < (p.type === PROJ.mine ? 1.6 : 0.8) || p.type === PROJ.homing || p.type === PROJ.tire || p.type === PROJ.rooster || p.type === PROJ.rocket)) continue;
       if (!armed) continue;
       const pad = p.type === PROJ.mine ? 0.9 : p.type === PROJ.tire || p.type === PROJ.barrel ? 0.55 : 0.3;
       if (hitsBody(o, a, b, pad)) {
@@ -573,10 +649,17 @@ export class World {
       const k = this.arena.raycast(a, b, this.propAlive);
       if (k < 1) {
         const prop = this.arena.hitProp;
-        if (p.type === PROJ.tire || p.type === PROJ.barrel || p.type === PROJ.mine) {
+        if (p.type === PROJ.tire || p.type === PROJ.rooster || p.type === PROJ.barrel || p.type === PROJ.mine) {
           if (prop >= 0) {
             if (this.arena.props[prop].smash) this.breakProp(prop, p.owner, 10);
-            else if (p.type === PROJ.tire) {
+            else if (p.type === PROJ.rooster) {
+              // ayam tidak menabrak tembok: melompat mundur lalu mencari jalan lain
+              const s = this.rng.next() < 0.5 ? 1 : -1, vx = p.v.x;
+              p.v.x = vx * -0.35 + p.v.z * 0.7 * s;
+              p.v.z = p.v.z * -0.35 - vx * 0.7 * s;
+              p.v.y = 9;
+              b.copy(a);
+            } else if (p.type === PROJ.tire) {
               p.p.copy(a).addS(p.v, dt * k);
               this.explode(p, -1);
               return false;
@@ -609,14 +692,64 @@ export class World {
   private explode(p: Projectile, direct: number): void {
     const s = SPLASH[p.type];
     this.emit(EV.explode, p.owner, p.type, s.radius, p.p);
-    this.blast(p.p, s.radius, s.dmg, s.push, p.owner, direct);
+    this.blast(p.p, s.radius, s.dmg, s.push, p.owner, direct, CAUSE_OF[p.type] ?? CAUSE.special);
   }
 
-  private blast(pos: V3, radius: number, dmg: number, push: number, owner: number, direct: number): void {
+  private sameTeam(owner: number, o: Vehicle): boolean {
+    return owner >= 0 && this.vehicles[owner].team === o.team;
+  }
+
+  /** Rongsokan: terpental, tergeletak, lalu tertarik ke kendaraan yang lewat dekat. */
+  private stepScrap(p: Projectile, dt: number): boolean {
+    const ground = this.arena.ground(p.p.x, p.p.z, p.p.y + 1);
+    let near: Vehicle | null = null;
+    let nd: number = SCRAP.pull;
+    if (p.age > 0.7) {
+      for (const o of this.vehicles) {
+        if (!o.active || !o.alive || (this.waves && o.team === 1)) continue;
+        const d = o.p.dist(p.p) - o.def.hl * 0.5;
+        if (d < nd) { nd = d; near = o; }
+      }
+    }
+    if (near) {
+      if (nd < 1.5) {
+        this.emit(EV.scrap, near.id, 0, SCRAP.value, p.p);
+        return false;
+      }
+      a.copy(near.p).sub(p.p).norm();
+      const k = 1 - Math.exp(-9 * dt);
+      p.v.mul(1 - k).addS(a, k * (14 + Math.hypot(near.v.x, near.v.z)));
+      p.p.addS(p.v, dt);
+      p.p.y = Math.max(p.p.y, ground + 0.3);
+      return true;
+    }
+    p.v.y -= RULES.gravity * dt;
+    p.p.addS(p.v, dt);
+    if (p.p.y <= ground + 0.3) {
+      p.p.y = ground + 0.3;
+      p.v.y = p.v.y < -2 ? -p.v.y * 0.42 : 0;
+      const fr = Math.exp(-3.2 * dt);
+      p.v.x *= fr;
+      p.v.z *= fr;
+    }
+    return p.ttl > 0;
+  }
+
+  private dropScrap(v: Vehicle): void {
+    const n = v.boss ? SCRAP.bossDrop : this.waves ? SCRAP.drop - 1 : SCRAP.drop;
+    for (let i = 0; i < n; i++) {
+      const t = (i / n) * Math.PI * 2 + this.rng.range(0, 1), s = this.rng.range(3, 7);
+      a.copy(v.p);
+      a.y += 0.6;
+      this.spawnProj(PROJ.scrap, -1, a, dir.set(Math.sin(t) * s + v.v.x * 0.25, this.rng.range(6, 11), Math.cos(t) * s + v.v.z * 0.25), SCRAP.ttl + i * 0.3);
+    }
+  }
+
+  private blast(pos: V3, radius: number, dmg: number, push: number, owner: number, direct: number, cause: number): void {
     const c = pos.clone();
-    const botScale = owner >= 0 && this.vehicles[owner].isBot ? DIFFICULTY[this.difficulty].damage : 1;
+    const botScale = this.botDamage(owner) * (owner >= 0 ? this.vehicles[owner].def.dmg : 1);
     for (const o of this.vehicles) {
-      if (!o.active || !o.alive) continue;
+      if (!o.active || !o.alive || (o.id !== owner && this.sameTeam(owner, o))) continue;
       const dist = Math.max(0, o.p.dist(c) - o.def.hw);
       const reach = radius + o.def.hl * 0.4;
       if (o.id !== direct && dist > reach) continue;
@@ -629,7 +762,7 @@ export class World {
       o.v.addS(dir, imp);
       o.w.x += this.rng.range(-1, 1) * imp * 0.18;
       o.w.z += this.rng.range(-1, 1) * imp * 0.18;
-      this.damage(o, dmg * k * self * botScale, owner, c);
+      this.damage(o, dmg * k * self * botScale, owner, c, cause);
     }
     for (let i = 0; i < this.arena.props.length; i++) {
       const p = this.arena.props[i];
@@ -655,11 +788,11 @@ export class World {
     if (p.explosive) {
       const big = p.kind === 'pump';
       this.emit(EV.explode, Math.max(0, owner), 100, big ? 9 : 6, at);
-      this.blast(at, big ? 9 : 6, big ? 42 : 24, big ? 17 : 11, owner, -1);
+      this.blast(at, big ? 9 : 6, big ? 42 : 24, big ? 17 : 11, owner, -1, CAUSE.boom);
     }
   }
 
-  damage(v: Vehicle, dmg: number, by: number, from: V3): void {
+  damage(v: Vehicle, dmg: number, by: number, from: V3, cause: number = CAUSE.none): void {
     if (!v.alive || dmg <= 0 || this.phase !== 1) return;
     if (v.shieldT > 0) dmg *= 0.1;
     v.hp -= dmg;
@@ -667,7 +800,7 @@ export class World {
       v.lastHitBy = by;
       v.lastHitT = 6;
       const s = this.vehicles[by];
-      s.special = Math.min(100, s.special + dmg * RULES.specialPerDamage);
+      s.special = Math.min(100, s.special + dmg * RULES.specialPerDamage * s.def.charge);
     }
     this.emit(EV.hit, v.id, by < 0 ? 255 : by, dmg, v.p, from);
     if (v.hp > 0) return;
@@ -678,8 +811,10 @@ export class World {
     const killer = by >= 0 && by !== v.id ? by : v.lastHitT > 0 ? v.lastHitBy : -1;
     if (killer >= 0) this.vehicles[killer].kills++;
     else v.kills = Math.max(0, v.kills - 1);
-    this.emit(EV.kill, killer < 0 ? 255 : killer, v.id, 0, v.p, v.v);
-    if (killer >= 0 && this.vehicles[killer].kills >= RULES.killGoal) this.finish();
+    this.emit(EV.kill, killer < 0 ? 255 : killer, v.id, cause, v.p, v.v);
+    this.dropScrap(v);
+    if (this.waves) this.waves.onDeath(v);
+    else if (killer >= 0 && this.vehicles[killer].kills >= RULES.killGoal) this.finish();
   }
 
   private stepPickups(dt: number): void {
@@ -695,7 +830,7 @@ export class World {
       }
       const k = this.arena.pickups[i];
       for (const v of this.vehicles) {
-        if (!v.active || !v.alive) continue;
+        if (!v.active || !v.alive || v.boss) continue;
         if (Math.hypot(v.p.x - k.x, v.p.z - k.z) > 1.6 + v.def.hl * 0.55 || Math.abs(v.p.y - v.def.ride - k.y) > 2.2) continue;
         const t = this.pickupType[i];
         if (t === PICKUP.repair) {
@@ -706,7 +841,7 @@ export class World {
           v.special = Math.min(100, v.special + 30);
         } else {
           if (v.ammo[t] >= WEAPONS[t].max) continue;
-          v.ammo[t] = Math.min(WEAPONS[t].max, v.ammo[t] + WEAPONS[t].pickup);
+          v.ammo[t] = Math.min(WEAPONS[t].max + v.def.ammo, v.ammo[t] + WEAPONS[t].pickup);
         }
         this.pickupT[i] = RULES.pickupRespawn;
         this.emit(EV.pickup, v.id, t, 0, v.p);

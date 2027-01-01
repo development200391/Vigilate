@@ -8,6 +8,14 @@
       "source": "vercel-labs/skills",
       "sourceType": "github"
     },
+    "secret-scan-gitleaks": {
+      "commit": "21f59e138a1f72309bb01908fd6aae48a321de9f",
+      "computedHash": "d110a8cbb2be2703bcd01013df4d34e0a89d0c45b4ccf9f3e700a9eeb2c30b2d",
+      "installMode": "copy",
+      "skillPath": "secret-scan-gitleaks/SKILL.md",
+      "source": "vchirrav/product-security-ai-skills",
+      "sourceType": "github"
+    },
     "threejs-3d-generator": {
       "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
       "computedHash": "cdf6cc5aa3bfbf54a441df9813466bbb29581ed99bb8a6ae99c1a90012b1188d",

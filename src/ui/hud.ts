@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Arena } from '../core/arena';
 import type { SimEvent } from '../core/defs';
-import { BTN, EV, MAX_PLAYERS, PICKUP_NAMES, RULES, WEAPONS } from '../core/defs';
+import { BTN, CAUSE, EV, MAX_PLAYERS, PICKUP_NAMES, RULES, WAVE, WEAPONS } from '../core/defs';
 import type { World } from '../core/world';
 import type { Pose } from '../net/session';
 import { PICKUP_COLORS } from '../view/vehicles';
@@ -12,13 +12,16 @@ const html = `
 <div class="tags"></div>
 <div class="reticle" hidden><i></i><i></i><i></i><i></i></div>
 <ol class="board"></ol>
+<div class="lives" hidden>${ICON.wheel.repeat(WAVE.lives)}</div>
+<div class="boss" hidden><b></b><i><u></u></i></div>
+<div class="toast"></div>
 <div class="clock"><b>5:00</b><span>Poin <em>0</em> dari ${RULES.killGoal}</span></div>
 <div class="corner"><canvas class="radar" width="176" height="176"></canvas><button class="ico pause" type="button" aria-label="Jeda">${ICON.pause}</button></div>
 <ul class="feed"></ul>
 <div class="banner"><b></b><span></span></div>
 <div class="count"></div>
 <div class="vitals">
-  <div class="plate"><strong></strong><span class="hpn"></span></div>
+  <div class="plate"><strong></strong><span class="loot">${ICON.gear}<b>0</b></span><span class="hpn"></span></div>
   <div class="bar hp"><i></i><u></u></div>
   <div class="bar turbo"><i></i></div>
 </div>
@@ -40,7 +43,8 @@ const html = `
 </div>`;
 
 const tmp = new THREE.Vector3();
-const KILL_TEXT = ['melibas', 'bikin mogok', 'menyerempet habis', 'menggilas', 'memetasani'];
+const KILL_TEXT = ['melibas', 'bikin mogok', 'menggilas'];
+const BY: Record<number, string> = { [CAUSE.gun]: 'memberondong', [CAUSE.ram]: 'menyeruduk', [CAUSE.rocket]: 'memetasani', [CAUSE.homing]: 'mengejar habis', [CAUSE.mine]: 'menjebak', [CAUSE.special]: 'menjurusi', [CAUSE.boom]: 'membakar' };
 
 export class Hud {
   readonly root: HTMLElement;
@@ -93,7 +97,29 @@ export class Hud {
     this.specialReady = this.warned = false;
     const v = w.vehicles[id];
     this.q('.plate strong').textContent = v.def.name;
+    this.wave = w.waves !== null;
+    this.q('.board').hidden = this.wave;
+    this.q('.lives').hidden = !this.wave;
+    this.q('.clock').classList.toggle('wave', this.wave);
+    this.q('.boss').hidden = true;
+    this.q('.toast').classList.remove('on');
+    this.loot(0);
   }
+  private wave = false;
+
+  /** Rongsokan yang dipungut di pertandingan ini. */
+  loot(n: number): void {
+    this.set('loot', String(n), (s) => { const e = this.q('.loot'); e.querySelector('b')!.textContent = s; e.classList.remove('up'); void e.offsetWidth; if (n) e.classList.add('up'); });
+  }
+  toast(title: string, sub: string): void {
+    const t = this.q('.toast');
+    t.innerHTML = ICON.tick;
+    for (const [tag, x] of [['b', title], ['span', sub]] as const) { const e = document.createElement(tag); e.textContent = x; t.append(e); }
+    t.classList.add('on');
+    clearTimeout(this.toastT);
+    this.toastT = window.setTimeout(() => t.classList.remove('on'), 4200);
+  }
+  private toastT = 0;
 
   banner(text: string, sub = '', tone = 'yellow', time = 1.6): void {
     const b = this.q('.banner');
@@ -125,15 +151,20 @@ export class Hud {
       const a = w.vehicles[e.a]?.name;
       const b = w.vehicles[e.b]?.name ?? '?';
       if (!a) this.feed(b, 'celaka sendiri', '', e.b === id);
-      else this.feed(a, KILL_TEXT[(e.a * 7 + e.b * 3 + w.tick) % KILL_TEXT.length], b, e.a === id || e.b === id);
+      else this.feed(a, BY[Math.round(e.v)] ?? KILL_TEXT[(e.a * 7 + e.b * 3 + w.tick) % KILL_TEXT.length], b, e.a === id || e.b === id);
       if (e.b === id) this.banner('Ringsek!', a && e.a !== id ? `oleh ${a}` : 'ulah sendiri', 'red', 2.6);
-      else if (e.a === id) this.banner('+1 poin', `${b} tamat`, 'yellow', 1.5);
+      else if (e.a === id) { if (w.vehicles[e.b]?.boss) this.banner('Bos tumbang!', b, 'yellow', 2.4); else if (!this.wave) this.banner('+1 poin', `${b} tamat`, 'yellow', 1.5); }
     } else if (e.t === EV.hit && e.a === id) {
       this.hurtT = Math.min(0.5, Math.max(this.hurtT, 0.12 + e.v / 50));
     } else if (e.t === EV.pickup && e.a === id) {
       const n = e.b < WEAPONS.length ? ` +${WEAPONS[e.b].pickup}` : e.b === 3 ? ` +${RULES.repair}` : '';
       this.banner(PICKUP_NAMES[e.b] + n, '', 'green', 0.9);
-    } else if (e.t === EV.start) this.banner('Tancap gas!', '', 'yellow', 1.1);
+    } else if (e.t === EV.start) this.banner(this.wave ? 'Siap-siap!' : 'Tancap gas!', '', 'yellow', 1.1);
+    else if (e.t === EV.wave) {
+      if (e.b === 1) this.banner(`Gelombang ${e.a} beres`, 'bodi diperbaiki, peluru ditambah', 'green', 2.6);
+      else if (e.b === 2) this.banner('Bos datang!', w.waves?.queue[0]?.name ?? w.waves?.boss?.name ?? '', 'red', 2.8);
+      else this.banner(`Gelombang ${e.a}`, `${Math.round(e.v)} musuh`, 'yellow', 1.9);
+    }
   }
 
   update(w: World, id: number, poses: readonly Pose[], cam: THREE.PerspectiveCamera, weapon: number, dt: number, btn: number): void {
@@ -144,11 +175,21 @@ export class Hud {
     this.hurtT = Math.max(0, this.hurtT - dt);
     this.set('hurt', (this.hurtT * 1.8).toFixed(2), (s) => (this.q('.hurt').style.opacity = s));
 
-    const t = Math.max(0, Math.ceil(w.phase === 1 ? w.phaseT : w.phase === 0 ? RULES.matchTime : 0));
-    this.set('time', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, (s) => (this.q('.clock b').textContent = s));
-    this.set('late', String(w.phase === 1 && t <= 30), (s) => this.q('.clock').classList.toggle('late', s === 'true'));
-    this.set('kills', String(v.kills), (s) => (this.q('.clock em').textContent = s));
-    if (w.phase === 1 && t === 60 && !this.warned) { this.warned = true; this.banner('Tinggal 1 menit', '', 'yellow', 1.5); }
+    const wv = w.waves, t = Math.max(0, Math.ceil(w.phase === 1 ? w.phaseT : w.phase === 0 ? RULES.matchTime : 0));
+    if (wv) {
+      const rest = wv.restT > 0, n = Math.max(1, rest ? wv.n + 1 : wv.n);
+      this.set('time', rest && wv.n > 0 ? `${Math.ceil(wv.restT)}` : `Gelombang ${n}`, (s) => (this.q('.clock b').textContent = s));
+      this.set('sub', rest ? (wv.n > 0 ? `Istirahat, lalu gelombang ${n}` : 'Bersiap') : `Sisa ${wv.left} musuh`, (s) => (this.q('.clock span').textContent = s));
+      this.set('lives', String(wv.lives), (s) => this.q('.lives').querySelectorAll('svg').forEach((x, i) => x.classList.toggle('off', i >= Number(s))));
+      const b = wv.boss;
+      this.set('boss', b ? b.name : '', (s) => { this.q('.boss').hidden = !s; this.q('.boss b').textContent = s; });
+      if (b) this.set('bosshp', (b.hp / b.def.hp).toFixed(3), (s) => (this.q('.boss u').style.transform = `scaleX(${s})`));
+    } else {
+      this.set('time', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, (s) => (this.q('.clock b').textContent = s));
+      this.set('sub', String(v.kills), (s) => { this.q('.clock span').innerHTML = `Poin <em>${s}</em> dari ${RULES.killGoal}`; });
+    }
+    this.set('late', String(!wv && w.phase === 1 && t <= 30), (s) => this.q('.clock').classList.toggle('late', s === 'true'));
+    if (!wv && w.phase === 1 && t === 60 && !this.warned) { this.warned = true; this.banner('Tinggal 1 menit', '', 'yellow', 1.5); }
 
     const c = w.phase === 0 ? Math.ceil(w.phaseT) : 0;
     if (c !== this.lastCount) {
@@ -197,7 +238,7 @@ export class Hud {
     });
 
     this.boardT -= dt;
-    if (this.boardT <= 0) { this.boardT = 0.3; this.board(w, id); }
+    if (this.boardT <= 0 && !this.wave) { this.boardT = 0.3; this.board(w, id); }
     this.radarT -= dt;
     if (this.radarT <= 0) { this.radarT = 0.045; this.drawRadar(w, id, poses, cam); }
     this.placeTags(w, id, poses, cam, btn);

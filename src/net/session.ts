@@ -1,5 +1,5 @@
 import { Arena } from '../core/arena';
-import type { InputCmd, SimEvent } from '../core/defs';
+import type { InputCmd, Kit, SimEvent } from '../core/defs';
 import { DT, quantize } from '../core/defs';
 import { Q4, V3 } from '../core/math';
 import { stepVehicle } from '../core/vehicle';
@@ -35,13 +35,16 @@ export class LocalSession implements Session {
   private acc = 0;
   private inputs: (InputCmd | null)[];
 
-  constructor(opts: { seed: number; arena: Arena; def: number; name: string; difficulty: number; bots: number; spectate?: boolean }) {
+  constructor(opts: { seed: number; arena: Arena; def: number; name: string; difficulty: number; bots: number; spectate?: boolean; kit?: Kit; waves?: boolean }) {
     this.world = new World(opts.seed, opts.arena);
     this.world.difficulty = opts.difficulty;
     this.localId = 0;
-    this.world.addPlayer(0, opts.name, opts.def, opts.spectate === true);
-    this.world.fillBots(opts.bots + 1);
-    this.world.startMatch();
+    this.world.addPlayer(0, opts.name, opts.def, opts.spectate === true, opts.kit);
+    if (opts.waves) this.world.startWaves();
+    else {
+      this.world.fillBots(opts.bots + 1);
+      this.world.startMatch();
+    }
     this.poses = makePoses(this.world);
     this.prev = makePoses(this.world);
     this.inputs = this.world.vehicles.map(() => null);

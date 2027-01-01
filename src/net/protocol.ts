@@ -5,7 +5,7 @@ import type { Vehicle } from '../core/vehicle';
 import type { World } from '../core/world';
 
 // Kontrol memakai JSON (jarang), gerakan memakai biner (30-60x per detik).
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 export const SNAP_EVERY = 2; // tiap 2 langkah simulasi = 30 Hz
 export const MAX_CMDS = 24;
 
@@ -126,7 +126,7 @@ export interface Snapshot {
   events: SimEvent[];
 }
 
-const F = { alive: 1, bot: 2, over: 4, turbo: 8, smoke: 16, ground: 32 } as const;
+const F = { alive: 1, bot: 2, over: 4, turbo: 8, smoke: 16, ground: 32, vortex: 64 } as const;
 const byId = (n: number): number => (n < 0 ? 255 : n);
 
 /** Bagian yang sama untuk semua klien; ack ditulis belakangan lewat patchAck. */
@@ -142,7 +142,7 @@ export function encodeSnapshot(w: World, events: readonly SimEvent[]): Uint8Arra
   b.u8(act.length);
   for (const v of act) {
     b.u8(v.id);
-    b.u8((v.alive ? F.alive : 0) | (v.isBot ? F.bot : 0) | (v.overheated ? F.over : 0) | (v.turboOn ? F.turbo : 0) | (v.smokeT > 0 ? F.smoke : 0) | (v.grounded > 1 ? F.ground : 0));
+    b.u8((v.alive ? F.alive : 0) | (v.isBot ? F.bot : 0) | (v.overheated ? F.over : 0) | (v.turboOn ? F.turbo : 0) | (v.smokeT > 0 ? F.smoke : 0) | (v.grounded > 1 ? F.ground : 0) | (v.vortexT > 0 ? F.vortex : 0));
     b.u8(v.defIdx);
     b.f32(v.p.x); b.f32(v.p.y); b.f32(v.p.z);
     b.i16(v.v.x * 200); b.i16(v.v.y * 200); b.i16(v.v.z * 200);
@@ -250,6 +250,7 @@ export function applyStats(v: Vehicle, s: VehicleSnap): void {
   v.isBot = (s.flags & F.bot) !== 0;
   v.overheated = (s.flags & F.over) !== 0;
   v.smokeT = s.flags & F.smoke ? 1 : 0;
+  v.vortexT = s.flags & F.vortex ? 1 : 0;
   v.hp = s.hp;
   v.special = s.special;
   v.heat = s.heat;

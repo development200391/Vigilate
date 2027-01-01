@@ -9,6 +9,8 @@ interface ThreeGameDiagnostics {
   renderer: { calls: number; triangles: number; geometries: number; textures: number };
   canvas: { clientWidth: number; clientHeight: number; width: number; height: number; dpr: number };
   particles?: number;
+  grass?: number;
+  tier?: string;
   frameMs?: number;
 }
 interface ThreeGameTestHooks {

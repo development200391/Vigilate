@@ -1,12 +1,14 @@
 # Vigilate: Jalanan Indonesia
 
-Game pertarungan kendaraan 3D bergaya PS1. Lawan bot atau teman, di HP dan PC, dari satu kode yang sama.
+Game pertarungan kendaraan 3D, terinspirasi Vigilante 8, dengan pencahayaan modern. Lawan bot atau teman, di HP dan PC, dari satu kode yang sama.
 
 ## Main
 
 Klik dua kali **`Main Vigilate.bat`**. Browser terbuka otomatis, dan jendela hitam menampilkan alamat untuk HP.
 
-- **Sendiri:** pilih kendaraan, lalu *Lawan bot*.
+- **Lawan bot:** duel sampai 10 poin atau 5 menit.
+- **Bertahan:** tiga nyawa lawan gelombang musuh. Tiap gelombang kelima ada bos.
+- **Garasi dan Tantangan:** pungut gir emas dari mobil hancur, lalu pakai untuk upgrade. Dua kendaraan rahasia dibuka lewat tantangan.
 - **Bareng teman:** sambungkan HP ke WiFi yang sama, buka *Main online* di PC, pindai kode QR-nya. Satu orang *Bikin room*, yang lain masukkan kode 4 huruf. Kursi kosong diisi bot.
 - Kalau Windows Firewall bertanya, izinkan Node.js untuk jaringan pribadi. Tanpa itu HP tidak bisa menyambung.
 - HP tetap tidak bisa menyambung? Coba alamat lain yang tertulis di jendela hitam. VPN, Docker, dan WSL sering menambah alamat yang bukan WiFi.
@@ -23,6 +25,37 @@ Klik dua kali **`Main Vigilate.bat`**. Browser terbuka otomatis, dan jendela hit
 | Rem tangan | Spasi | Tanda seru | B |
 | Ganti senjata | Q / 1 2 3 | Panah ganda | D-pad |
 
+## Grafis
+
+Buka *Setelan*. HP mulai dari Sedang, PC dari Tinggi. Kalau gambar tersendat, game menurunkan resolusi dulu, baru tingkatnya.
+
+| | Ringan | Sedang | Tinggi |
+| --- | --- | --- | --- |
+| Albedo, normal, dan roughness map | ya | ya | ya |
+| GPU instancing (rumput, padi, pohon) | tipis | sedang | lebat |
+| Shadow mapping | ya | halus | paling halus |
+| Atmospheric scattering, subsurface scattering | ya | ya | ya |
+| Particle spray, filmic tone mapping | ya | ya | ya |
+| Ambient occlusion, volumetric fog, god rays | - | ya | lebih detail |
+
+- **F2** di PC menampilkan tiap lapisan gambar satu per satu. Shift+F2 mundur.
+- **Gaya > Retro PS1** membuat piksel besar dan warna sedikit.
+- `?grafis=0`, `1`, atau `2` di alamat memaksa satu tingkat, berguna untuk mencoba.
+- Ketajaman tekstur baru ikut berubah setelah game dimuat ulang.
+
+Semua tekstur dihitung oleh kode saat game dibuka, jadi tidak ada file gambar yang diunduh. Kodenya di `src/gfx/`:
+
+| Teknik | File |
+| --- | --- |
+| Albedo, normal, roughness | `textures.ts`, `noise.ts` |
+| Cahaya, subsurface scattering, tanah, genangan | `lit.ts`, `chunks.ts`, `ground.ts` |
+| Bayangan | `shadow.ts` |
+| Langit | `sky.ts` |
+| Rumput dan padi | `grass.ts` |
+| Air kali | `water.ts` |
+| Ambient occlusion, kabut, berkas sinar, tone mapping | `post.ts` |
+| Cipratan | `spray.ts`, dan api serta asap di `src/view/fx.ts` |
+
 ## Mengubah game
 
 Perlu Node.js 22.12 atau lebih baru.
@@ -36,21 +69,38 @@ npm run build      # perbarui dist/ dan dist-server/ yang dipakai file .bat
 | Mau ubah | Buka |
 | --- | --- |
 | Darah, laju, damage, durasi ronde | `src/core/defs.ts`, `SPLASH` di `src/core/world.ts` |
+| Kekuatan upgrade | `KIT_STEP` di `src/core/defs.ts` |
+| Isi gelombang dan bos | `plan()` di `src/core/waves.ts` |
+| Harga upgrade, hadiah, tantangan | `src/meta/progress.ts` |
+| Lagu: nada, akor, tempo, pola kendang | `src/audio/songs.ts` |
+| Bunyi tiap alat musik | `src/audio/band.ts` |
+| Cara mobil penyok dan copot | `src/view/damage.ts`, `part()` di `src/view/vehicles.ts` |
 | Tata letak arena | `layout()` di `src/core/arena.ts` |
 | Bentuk kendaraan | `src/view/vehicles.ts` |
-| Bentuk bangunan, langit | `src/view/arenaView.ts` |
-| Tulisan papan dan bak truk | `SIGNS` di `src/view/materials.ts` |
+| Bentuk bangunan dan pohon | `src/view/arenaView.ts` |
+| Tulisan papan dan bak truk | `SIGNS` di `src/view/signs.ts` |
+| Berat-ringannya grafis | `src/gfx/quality.ts` |
+| Arah dan warna matahari | `src/gfx/sky.ts` |
 | Kecerdasan bot | `src/core/bot.ts` |
 | Tampilan menu dan HUD | `src/ui/` |
 | Server online | `server/` |
 
 `src/core` tidak menyentuh browser sama sekali. Kode yang sama dipakai di HP, di PC, dan di server, jadi aturan mainnya selalu sama.
 
+## Progres pemain
+
+Rongsokan, upgrade, dan tantangan tersimpan di browser perangkat itu (`localStorage`, kunci `vigilate-simpan`). Progres di PC, di HP, dan di halaman lain terpisah. Menghapus data situs menghapus progres.
+
+Upgrade hanya berlaku di Lawan bot dan Bertahan. Di online semua kendaraan standar, tapi rongsokan dan tantangan tetap dihitung.
+
 ## Tes
 
 ```bash
 npm run sim                     # 8 pertandingan bot tanpa layar: macet, terbalik, tembus tanah
 npx tsx tools/balance.ts 40     # persentase menang tiap kendaraan
+npx tsx tools/waves.ts 20       # sampai gelombang berapa bot bertahan
+npx tsx tools/metatest.ts       # simpanan, tantangan, tim, lagu
+npx tsx tools/music.ts folder   # simpan semua lagu sebagai WAV
 npm run test:net                # server + 3 pemain dengan lag buatan
 npx playwright install chromium && npm test   # main sungguhan di layar PC dan HP
 ```
@@ -59,8 +109,8 @@ npx playwright install chromium && npm test   # main sungguhan di layar PC dan H
 
 - Main lewat internet: servernya siap, tapi perlu ditaruh di hosting Node.js. Online di WiFi yang sama sudah jalan.
 - APK dan EXE. Sekarang dibuka lewat browser; di HP bisa "Tambahkan ke layar utama".
-- Musik latar, arena kedua, upgrade kendaraan.
+- Arena kedua, kejadian besar di arena, dan warga di jalan.
 
 ## Lisensi pihak ketiga
 
-three.js, ws, qrcode-generator (MIT). Font Bungee dan Barlow Condensed (SIL Open Font License). Model, suara, dan tekstur dibuat dari kode di project ini.
+three.js, ws, qrcode-generator (MIT). Font Bungee dan Barlow Condensed (SIL Open Font License). Model, suara, musik, dan tekstur dibuat dari kode di project ini.

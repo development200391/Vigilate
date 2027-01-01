@@ -1,20 +1,14 @@
 import * as THREE from 'three';
-import type { Arena, Prop, PropKind, Zone } from '../core/arena';
-import { CELL, GRID_N, MAP_HALF } from '../core/arena';
+import type { Arena, Prop, PropKind } from '../core/arena';
 import { Rng } from '../core/math';
-import type { TexName } from './materials';
-import { DITHER_GLSL, retro, signMat, worldMat } from './materials';
+import type { Puddle } from '../gfx/ground';
+import { buildGround, makePuddles } from '../gfx/ground';
+import { MAT } from '../gfx/mats';
+import { LAYER } from '../gfx/shadow';
+import type { TexName } from '../gfx/textures';
+import { buildWater } from '../gfx/water';
 import { MeshBuf } from './meshbuf';
 
-const ZONE: Record<Zone, { tex: TexName; color: number; alt: number }> = {
-  grass: { tex: 'grass', color: 0x86a64a, alt: 0x94ad4e },
-  road: { tex: 'asphalt', color: 0x6d6c76, alt: 0x67666f },
-  dirt: { tex: 'dirt', color: 0xb98a58, alt: 0xae8150 },
-  paving: { tex: 'paving', color: 0xc08b6c, alt: 0xb98262 },
-  sawah: { tex: 'rice', color: 0x9cc53f, alt: 0xb3c844 },
-  river: { tex: 'dirt', color: 0x8b6a45, alt: 0x7e6140 },
-  concrete: { tex: 'concrete', color: 0xaeaaa2, alt: 0xa7a39b },
-};
 const WALLS = [0xf1e3c2, 0x9fd0c4, 0xf0b8a0, 0xbcd3ea, 0xf3d98b, 0xd9c6e6];
 const ROOFS = [0xc4532f, 0xa94428, 0xb8603a, 0x8f3f2c];
 
@@ -23,123 +17,53 @@ export class ArenaView {
   private smash = new Map<number, { mesh: THREE.InstancedMesh[]; slot: number; base: THREE.Matrix4 }>();
   private alive: Uint8Array;
   private falling: { i: number; t: number; dir: number }[] = [];
-  private water: THREE.Mesh;
+  readonly puddles: readonly Puddle[];
+  /** Dipanggil kalau bentuk arena berubah, supaya bayangan statis digambar ulang. */
+  onChange: () => void = () => undefined;
 
   constructor(private arena: Arena) {
     this.alive = new Uint8Array(arena.props.length).fill(1);
-    this.group.add(this.ground());
-    this.water = this.river();
-    this.group.add(this.water);
+    this.puddles = makePuddles(arena);
+    this.group.add(buildGround(arena, this.puddles), buildWater(arena));
     this.statics();
+    this.greenery();
     this.smashables();
-  }
-
-  // ---------- tanah ----------
-
-  private ground(): THREE.Mesh {
-    const a = this.arena;
-    const m = new MeshBuf();
-    const rng = new Rng(99);
-    const col = (hex: number, s: number): [number, number, number] => {
-      const c = new THREE.Color().setHex(hex, THREE.SRGBColorSpace);
-      return [c.r * s, c.g * s, c.b * s];
-    };
-    const vn = new Float32Array(GRID_N * GRID_N * 3);
-    const H = (i: number, j: number): number => a.heights[Math.min(GRID_N - 1, Math.max(0, j)) * GRID_N + Math.min(GRID_N - 1, Math.max(0, i))];
-    for (let j = 0; j < GRID_N; j++)
-      for (let i = 0; i < GRID_N; i++) {
-        const v = new THREE.Vector3(H(i - 1, j) - H(i + 1, j), 2 * CELL, H(i, j - 1) - H(i, j + 1)).normalize();
-        vn.set([v.x, v.y, v.z], (j * GRID_N + i) * 3);
-      }
-    // noda terang-gelap besar supaya tanah tidak rata
-    const patch = (x: number, z: number): number => 0.94 + 0.07 * Math.sin(x * 0.07 + 1.3) * Math.cos(z * 0.06) + 0.05 * Math.sin(x * 0.19 + z * 0.13);
-    for (let j = 0; j < GRID_N - 1; j++) {
-      for (let i = 0; i < GRID_N - 1; i++) {
-        const x = -MAP_HALF + i * CELL;
-        const z = -MAP_HALF + j * CELL;
-        const zone = a.zone(x + CELL / 2, z + CELL / 2);
-        const spec = ZONE[zone];
-        let hex = rng.next() < 0.5 ? spec.color : spec.alt;
-        const mid = (H(i, j) + H(i + 1, j + 1)) / 2;
-        let tex = spec.tex;
-        if (zone === 'grass' && mid > 7) { hex = 0x7a8f4a; }
-        if (zone === 'sawah' && ((x - 36) % 9 < 1 || (z - 30) % 15 < 1)) { tex = 'grass'; hex = 0x6e8f3a; }
-        const tone = zone === 'road' || zone === 'concrete' || zone === 'paving' ? 1 : 1 + rng.range(-0.05, 0.05);
-        const P = (di: number, dj: number): number[] => [x + di * CELL, H(i + di, j + dj), z + dj * CELL];
-        const N = (di: number, dj: number): number[] => { const k = ((j + dj) * GRID_N + i + di) * 3; return [vn[k], vn[k + 1], vn[k + 2]]; };
-        const C = (di: number, dj: number): number[] => {
-          const px = x + di * CELL;
-          const pz = z + dj * CELL;
-          const deep = Math.min(0, H(i + di, j + dj));
-          return col(hex, tone * patch(px, pz) * (1 + deep * 0.13));
-        };
-        const s = 1 / 3;
-        const U = (di: number, dj: number): number[] => [(x + di * CELL) * s, (z + dj * CELL) * s];
-        // pembagian segitiga sama dengan Arena.terrain()
-        m.rawTri([...P(0, 0), ...P(0, 1), ...P(1, 0)], [...N(0, 0), ...N(0, 1), ...N(1, 0)], [...C(0, 0), ...C(0, 1), ...C(1, 0)], [...U(0, 0), ...U(0, 1), ...U(1, 0)], tex);
-        m.rawTri([...P(1, 1), ...P(1, 0), ...P(0, 1)], [...N(1, 1), ...N(1, 0), ...N(0, 1)], [...C(1, 1), ...C(1, 0), ...C(0, 1)], [...U(1, 1), ...U(1, 0), ...U(0, 1)], tex);
-      }
-    }
-    const mesh = new THREE.Mesh(m.geometry(), worldMat);
-    mesh.receiveShadow = true;
-    mesh.name = 'tanah';
-    return mesh;
-  }
-
-  private river(): THREE.Mesh {
-    const g = new THREE.PlaneGeometry(200, 13, 50, 3);
-    g.rotateX(-Math.PI / 2);
-    const mat = new THREE.ShaderMaterial({
-      uniforms: { uTime: retro.uTime, uRetro: retro.uRetro, fogColor: { value: new THREE.Color() }, fogNear: { value: 1 }, fogFar: { value: 100 } },
-      vertexShader: `uniform float uTime; varying vec2 vP; varying float vD;
-        void main(){ vec3 p=position; p.y+=sin(p.x*.5+uTime*1.4)*.05+sin(p.z*1.3+uTime)*.05; vec4 w=modelMatrix*vec4(p,1.); vP=w.xz; vec4 v=viewMatrix*w; vD=-v.z; gl_Position=projectionMatrix*v; }`,
-      fragmentShader: `uniform float uTime; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; varying vec2 vP; varying float vD; ${DITHER_GLSL}
-        float h(vec2 p){ return fract(sin(dot(floor(p),vec2(12.98,78.23)))*43758.5); }
-        void main(){ vec2 q=vP*vec2(1.4,3.2); q.x+=uTime*1.6; float a=h(q); float b=h(q*.5+7.3-vec2(uTime*.5,0.)); vec3 c=mix(vec3(.115,.15,.085),vec3(.24,.23,.12),a*b); if(a>.93&&b>.4) c=vec3(.75,.62,.38);
-        c=mix(c,fogColor,smoothstep(fogNear,fogFar,vD)); gl_FragColor=vec4(c,1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-        gl_FragColor.rgb=retroColor(gl_FragColor.rgb); }`,
-      fog: true,
-    });
-    const w = new THREE.Mesh(g, mat);
-    w.position.set(0, -1.75, -58.5);
-    w.name = 'kali';
-    return w;
   }
 
   // ---------- bangunan tetap ----------
 
   private statics(): void {
     const m = new MeshBuf();
-    this.markings(m);
+    const paint = new MeshBuf();
+    this.markings(paint, m);
     for (const p of this.arena.props) {
-      if (p.smash || p.kind === 'pump') continue;
+      if (p.smash || p.kind === 'pump' || p.kind === 'tree' || p.kind === 'palm') continue;
       m.push(p.x, p.y, p.z, p.yaw);
       build(m, p, this.arena);
       m.pop();
     }
     this.extras(m);
-    const mesh = new THREE.Mesh(m.geometry(), worldMat);
-    mesh.castShadow = mesh.receiveShadow = true;
+    const mesh = new THREE.Mesh(m.geometry(), MAT.solid);
     mesh.name = 'bangunan';
-    this.group.add(mesh);
+    const pm = new THREE.Mesh(paint.geometry(), MAT.cut);
+    pm.name = 'marka';
+    pm.layers.set(LAYER.grass); // tidak perlu ikut bayangan dan AO
+    this.group.add(mesh, pm);
     const sg = m.signGeometry();
     if (sg) {
-      const s = new THREE.Mesh(sg, signMat);
+      const s = new THREE.Mesh(sg, MAT.sign);
       s.name = 'papan';
       this.group.add(s);
     }
   }
 
-  private markings(m: MeshBuf): void {
+  private markings(m: MeshBuf, solid: MeshBuf): void {
     const y = 0.035;
     const W = 0xe6e2d3;
     const Y = 0xe7b93a;
     const line = (x0: number, z0: number, x1: number, z1: number, w: number, c: number): void => {
       const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz), nx = (dz / l) * w * 0.5, nz = (-dx / l) * w * 0.5;
-      m.quad([x0 - nx, y, z0 - nz], [x0 + nx, y, z0 + nz], [x1 + nx, y, z1 + nz], [x1 - nx, y, z1 - nz], c);
-      m.quad([x0 + nx, y, z0 + nz], [x0 - nx, y, z0 - nz], [x1 - nx, y, z1 - nz], [x1 + nx, y, z1 + nz], c);
+      m.quad([x0 - nx, y, z0 - nz], [x0 + nx, y, z0 + nz], [x1 + nx, y, z1 + nz], [x1 - nx, y, z1 - nz], c, { tex: 'roadpaint', scale: 1.7 });
     };
     for (let t = 22; t < 83; t += 7) {
       line(0, t, 0, t + 3.5, 0.28, W);
@@ -167,7 +91,7 @@ export class ArenaView {
     // tepi bundaran
     for (let i = 0; i < 40; i++) {
       const a = (i / 40) * Math.PI * 2;
-      m.push(Math.sin(a) * 6.1, 0.12, Math.cos(a) * 6.1, a).box(0, 0, 0, 0.98, 0.26, 0.4, i & 1 ? 0x22222a : 0xf0ede2).pop();
+      solid.push(Math.sin(a) * 6.1, 0.12, Math.cos(a) * 6.1, a).box(0, 0, 0, 0.98, 0.26, 0.4, i & 1 ? 0x22222a : 0xf0ede2, { tex: 'concrete' }).pop();
     }
   }
 
@@ -202,8 +126,8 @@ export class ArenaView {
         const t = (i + 0.5) / n;
         const x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, y = h - Math.sin(t * Math.PI) * 1.1;
         const dx = ((x1 - x0) / n) * 0.36, dz = ((z1 - z0) / n) * 0.36;
-        m.triangle([x - dx, y, z - dz], [x, y - 0.6, z], [x + dx, y, z + dz], flags[i % 5]);
-        m.triangle([x + dx, y, z + dz], [x, y - 0.6, z], [x - dx, y, z - dz], flags[i % 5]);
+        m.triangle([x - dx, y, z - dz], [x, y - 0.6, z], [x + dx, y, z + dz], flags[i % 5], 'cloth', 2, [0.02, 1.1, 0.02]);
+        m.triangle([x + dx, y, z + dz], [x, y - 0.6, z], [x - dx, y, z - dz], flags[i % 5], 'cloth', 2, [0.02, 1.1, 0.02]);
       }
     };
     bunting(19, -23, 78, -23, 6.4);
@@ -211,29 +135,6 @@ export class ArenaView {
     bunting(-7.6, 52, 7.6, 52, 6.5);
     bunting(-7.6, 60, 7.6, 60, 6.5);
     bunting(-52, 50, -36, 66, 6.2);
-    // tanaman padi sebagai rumpun segitiga
-    const rng = new Rng(5);
-    for (let i = 0; i < 620; i++) {
-      const x = rng.range(37, 80), z = rng.range(31, 80);
-      if ((x - 36) % 9 < 1.8 || (z - 30) % 15 < 1.8 || Math.hypot(x - 58, z - 55) < 4.5) continue;
-      const y = this.arena.terrain(x, z);
-      const h = rng.range(0.45, 0.8), a = rng.range(0, 3.1), s = Math.sin(a) * 0.35, c = Math.cos(a) * 0.35;
-      const col = rng.next() < 0.3 ? 0xd8c84a : 0xa6d04a;
-      m.triangle([x - s, y, z - c], [x + s, y, z + c], [x, y + h, z], col);
-      m.triangle([x + s, y, z + c], [x - s, y, z - c], [x, y + h, z], col);
-    }
-    // rumput dan semak pinggir jalan
-    for (let i = 0; i < 300; i++) {
-      const x = rng.range(-104, 104), z = rng.range(-104, 104);
-      if (this.arena.zone(x, z) !== 'grass') continue;
-      const y = this.arena.terrain(x, z);
-      if (rng.next() < 0.22) m.ball(x, y + 0.25, z, rng.range(0.4, 0.8), 0x5f8a36, { tex: 'leaf', seg: 5, rough: 0.15, seed: i, sy: 0.8 });
-      else {
-        const h = rng.range(0.4, 0.9), a = rng.range(0, 3.1), s = Math.sin(a) * 0.3, c = Math.cos(a) * 0.3;
-        m.triangle([x - s, y, z - c], [x + s, y, z + c], [x, y + h, z], 0x7ba03e);
-        m.triangle([x + s, y, z + c], [x - s, y, z - c], [x, y + h, z], 0x7ba03e);
-      }
-    }
     // pagar batas: tembok bercat hitam-putih di kaki tebing
     for (let t = -102; t < 102; t += 6) {
       for (const [x, z, yaw] of [[t + 3, 108.4, 0], [t + 3, -108.4, 0], [108.4, t + 3, Math.PI / 2], [-108.4, t + 3, Math.PI / 2]] as const) {
@@ -241,6 +142,36 @@ export class ArenaView {
         const y = this.arena.terrain(x, z);
         m.push(x, y, z, yaw).box(0, 0.5, 0, 6.05, 1.7, 0.35, 0xe9e0c9, { tex: 'plaster' }).box(0, 1.4, 0, 6.1, 0.16, 0.5, 0xb3152b).pop();
       }
+    }
+  }
+
+  /** Pohon, palem pinggir, dan semak: tiap bentuk satu geometri, digandakan GPU. */
+  private greenery(): void {
+    const rng = new Rng(5);
+    const plant = (name: string, make: (m: MeshBuf) => void, at: readonly THREE.Matrix4[]): void => {
+      if (!at.length) return;
+      const m = new MeshBuf();
+      make(m);
+      const q = new THREE.InstancedMesh(m.geometry(), MAT.cut, at.length);
+      at.forEach((x, i) => q.setMatrixAt(i, x));
+      q.computeBoundingSphere();
+      q.name = name;
+      this.group.add(q);
+    };
+    const mat = (x: number, y: number, z: number, yaw: number, s: number): THREE.Matrix4 => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(s, s, s));
+    for (const kind of ['tree', 'palm'] as const) for (let v = 0; v < 3; v++) {
+      const list = this.arena.props.filter((p) => p.kind === kind && !p.smash && p.variant === v);
+      plant(kind, (m) => (kind === 'tree' ? tree(m, v) : palm(m, v)), list.map((p) => mat(p.x, p.y - 0.1, p.z, p.yaw, p.ghost ? rng.range(0.9, 1.35) : 1)));
+    }
+    for (let v = 0; v < 2; v++) {
+      const at: THREE.Matrix4[] = [];
+      for (let i = 0; i < 90; i++) {
+        const x = rng.range(-106, 106), z = rng.range(-106, 106);
+        if (this.arena.zone(x, z) !== 'grass' || Math.hypot(x, z) < 9) continue;
+        if (this.arena.near(x, z).some((k) => { const p = this.arena.props[k]; return Math.hypot(p.x - x, p.z - z) < Math.hypot(p.hx, p.hz) + 0.8; })) continue;
+        at.push(mat(x, this.arena.terrain(x, z) - 0.1, z, rng.range(0, 6), rng.range(0.6, 1.25)));
+      }
+      plant('semak', (m) => bush(m, v), at);
     }
   }
 
@@ -256,10 +187,9 @@ export class ArenaView {
     for (const list of groups.values()) {
       const m = new MeshBuf();
       build(m, this.arena.props[list[0]], this.arena);
-      const meshes: THREE.InstancedMesh[] = [new THREE.InstancedMesh(m.geometry(), worldMat, list.length)];
+      const meshes: THREE.InstancedMesh[] = [new THREE.InstancedMesh(m.geometry(), this.arena.props[list[0]].kind === 'palm' ? MAT.cut : MAT.solid, list.length)];
       const sg = m.signGeometry();
-      if (sg) meshes.push(new THREE.InstancedMesh(sg, signMat, list.length));
-      meshes[0].castShadow = true;
+      if (sg) meshes.push(new THREE.InstancedMesh(sg, MAT.sign, list.length));
       list.forEach((i, slot) => {
         const p = this.arena.props[i];
         const base = new THREE.Matrix4().makeRotationY(p.yaw).setPosition(p.x, p.y, p.z);
@@ -288,6 +218,7 @@ export class ArenaView {
     for (const i of this.smash.keys()) {
       if (alive[i] === this.alive[i]) continue;
       this.alive[i] = alive[i];
+      this.onChange();
       const s = this.smash.get(i)!;
       if (alive[i]) {
         this.falling = this.falling.filter((f) => f.i !== i);
@@ -300,6 +231,7 @@ export class ArenaView {
     }
     for (const f of this.falling) {
       f.t += dt;
+      if (f.t < 1.1 || f.t > 4.4) this.onChange();
       const k = Math.min(1, f.t / 0.85);
       const sink = Math.max(0, f.t - 3) * 0.6;
       const m = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(Math.cos(f.dir), 0, -Math.sin(f.dir)), k * k * 1.5);
@@ -316,6 +248,68 @@ export class ArenaView {
   }
 }
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+
+// ---------- tumbuhan ----------
+
+type V = [number, number, number];
+/** Gerombol daun: kartu berlubang tersebar di permukaan elips, normalnya mengikuti elips supaya cahayanya halus. */
+function leaves(m: MeshBuf, r: Rng, cx: number, cy: number, cz: number, rx: number, ry: number, n: number, size: number, colors: readonly number[], wind: number): void {
+  for (let i = 0; i < n; i++) {
+    const u = 1 - (2 * (i + 0.5)) / n, a = i * 2.39996 + r.range(-0.3, 0.3), k = Math.sqrt(1 - u * u), d = r.range(0.62, 1);
+    const nx = Math.cos(a) * k, ny = u, nz = Math.sin(a) * k;
+    const x = cx + nx * rx * d, y = cy + ny * ry * d, z = cz + nz * rx * d, s = size * r.range(0.8, 1.2);
+    // bidang kartu: kurang lebih menghadap keluar, diputar acak
+    const o = new THREE.Vector3(nx + r.range(-0.6, 0.6), ny * 0.7 + r.range(-0.3, 0.6), nz + r.range(-0.6, 0.6)).normalize();
+    const t = new THREE.Vector3(r.range(-1, 1), r.range(-1, 1), r.range(-1, 1)).cross(o).normalize().multiplyScalar(s), b = new THREE.Vector3().crossVectors(o, t);
+    const P = (q: number, w: number): V => [x + t.x * q + b.x * w, y + t.y * q + b.y * w, z + t.z * q + b.z * w];
+    const N = (q: number, w: number): V => { const v = new THREE.Vector3((x + (t.x * q + b.x * w) * 0.6 - cx) / rx, (y + (t.y * q + b.y * w) * 0.6 - cy) / ry + 0.15, (z + (t.z * q + b.z * w) * 0.6 - cz) / rx).normalize(); return [v.x, v.y, v.z]; };
+    const sh = 0.42 + 0.58 * Math.max(0, d - 0.45) / 0.55 * (0.62 + 0.38 * (ny * 0.5 + 0.5)); // bagian dalam dan bawah lebih gelap
+    m.quad(P(-0.5, -0.5), P(0.5, -0.5), P(0.5, 0.5), P(-0.5, 0.5), colors[i % colors.length], { tex: 'leafs', uv: [0, 0, 1, 0, 1, 1, 0, 1], shade: [sh, sh, sh, sh], wind, nrm: [N(-0.5, -0.5), N(0.5, -0.5), N(0.5, 0.5), N(-0.5, 0.5)] });
+  }
+}
+function tree(m: MeshBuf, v: number): void {
+  const r = new Rng(300 + v * 7), G = [[0x4c702c, 0x5b7e30, 0x40642a], [0x667f30, 0x738a38, 0x556f30], [0x3e6432, 0x4c7238, 0x597a3c]][v % 3];
+  m.cyl(0, 1.3, 0, 0.44, 0.27, 2.8, 8, 0x7a5a3e, { tex: 'bark', scale: 1.4, caps: false });
+  for (let i = 0; i < 5; i++) { const a = i * 1.26 + v, l = r.range(1.3, 1.9); m.push(Math.cos(a) * 0.12, 2.5 + i * 0.08, Math.sin(a) * 0.12, -a, 0, -r.range(0.45, 0.85)).cyl(0, l / 2, 0, 0.16, 0.06, l, 5, 0x6f5138, { tex: 'bark', scale: 1.2, caps: false }).pop(); }
+  leaves(m, r, 0, 4.75, 0, 2.15, 1.75, 46, 1.9, G, 0.8);
+  leaves(m, r, 1.45, 4.0, 0.7, 1.45, 1.15, 26, 1.6, G, 0.7);
+  leaves(m, r, -1.3, 4.15, -0.7, 1.55, 1.2, 28, 1.65, G, 0.7);
+  leaves(m, r, -0.1, 3.9, 1.5, 1.3, 1, 20, 1.5, G, 0.7);
+}
+function bush(m: MeshBuf, v: number): void {
+  const r = new Rng(40 + v);
+  leaves(m, r, 0, 0.5, 0, 0.75, 0.6, 20, 0.95, v ? [0x56762e, 0x64803a] : [0x3f622c, 0x4b6e34], 0.35);
+  leaves(m, r, 0.6, 0.35, 0.3, 0.5, 0.42, 12, 0.75, v ? [0x64803a, 0x56762e] : [0x4b6e34, 0x3f622c], 0.3);
+}
+function palm(m: MeshBuf, v: number): void {
+  const r = new Rng(90 + v), lean = ((v % 2) - 0.5) * 1.1, seg = 9;
+  const at = (t: number): V => [lean * t * t * 1.15, 7.7 * t, 0];
+  for (let i = 0; i < seg; i++) {
+    const A = at(i / seg), B = at((i + 1) / seg), l = Math.hypot(B[0] - A[0], B[1] - A[1]), k = i / seg;
+    m.push((A[0] + B[0]) / 2, (A[1] + B[1]) / 2, 0, 0, 0, -Math.atan2(B[0] - A[0], B[1] - A[1])).cyl(0, 0, 0, 0.3 - k * 0.13 + (i === 0 ? 0.1 : 0), 0.29 - k * 0.13, l * 1.02, 8, 0x9c8160, { tex: 'palmbark', scale: 1.1, caps: false, ao: 1 }).pop();
+  }
+  const [tx, ty] = at(1);
+  const n = 15;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + r.range(-0.12, 0.12), up = i % 3 === 0 ? 1.0 : i % 3 === 1 ? 0.62 : 0.2, L = r.range(3.5, 4.3), S = 7;
+    const c = [0x47692a, 0x52722c, 0x66762f][i % 3];
+    m.push(tx, ty, 0, a);
+    // tulang pelepah melengkung turun, anak daun menggantung di kedua sisi
+    const rib = (t: number): V => [0, Math.sin(up) * L * t * 0.95 - (1.5 + (1 - up) * 0.9) * L * 0.34 * t * t * 1.55, Math.cos(up * 0.85) * L * (t - 0.14 * t * t)];
+    for (let k = 0; k < S; k++) {
+      const t0 = k / S, t1 = (k + 1) / S, A = rib(t0), B = rib(t1), w = (t: number): number => 0.92 * Math.sin(Math.min(1, t * 1.15 + 0.16) * Math.PI * 0.93) ** 0.6 + 0.06;
+      for (const s of [-1, 1]) {
+        const o = (Q: V, t: number): V => [w(t) * s * 0.9, Q[1] - w(t) * 0.46, Q[2] + w(t) * 0.22];
+        const nn: V = [s * 0.42, 0.86, -0.2], nc: V = [s * 0.12, 0.97, -0.1], sh0 = 0.6 + 0.4 * Math.min(1, t0 * 2), sh1 = 0.6 + 0.4 * Math.min(1, t1 * 2);
+        const q: [V, V, V, V] = s > 0 ? [A, o(A, t0), o(B, t1), B] : [o(A, t0), A, B, o(B, t1)];
+        const v0 = t0 * L * 0.55, v1 = t1 * L * 0.55;
+        m.quad(...q, c, { tex: 'frond', wind: 0.35 + t1 * 1.5, uv: s > 0 ? [0, v0, 1, v0, 1, v1, 0, v1] : [1, v0, 0, v0, 0, v1, 1, v1], shade: s > 0 ? [sh0, sh0, sh1, sh1] : [sh0, sh0, sh1, sh1], nrm: s > 0 ? [nc, nn, nn, nc] : [nn, nc, nc, nn] });
+      }
+    }
+    m.pop();
+  }
+  for (let i = 0; i < 6; i++) m.ball(tx + Math.sin(i * 1.05) * 0.34, ty - 0.28 - (i % 2) * 0.16, Math.cos(i * 1.05) * 0.34, 0.2, i & 1 ? 0xc08a34 : 0x86a23a, { seg: 6, tex: 'paint' });
+}
 
 // ---------- pembuat bentuk tiap jenis ----------
 
@@ -495,40 +489,8 @@ function build(m: MeshBuf, p: Prop, arena: Arena): void {
       m.cyl(-0.3, 1.85, -0.7, 0.26, 0.26, 0.4, 7, 0xc9ccd2, { tex: 'metal' });
       m.box(0, 0.8, -1.3, 0.9, 0.06, 0.6, 0x8a5b34);
     },
-    palm: () => {
-      const lean = ((p.variant % 2) - 0.5) * 0.9;
-      let x = 0;
-      for (let i = 0; i < 6; i++) {
-        const nx = x + lean * 0.06 * (i + 1);
-        m.push((x + nx) / 2, 0.66 + i * 1.25, 0, 0, 0, -Math.atan2(nx - x, 1.25)).cyl(0, 0, 0, 0.28 - i * 0.022, 0.25 - i * 0.022, 1.32, 6, i & 1 ? 0x9a7a52 : 0x8c6d47, { caps: false }).pop();
-        x = nx;
-      }
-      const top = 7.7;
-      for (let i = 0; i < 9; i++) {
-        const a = (i / 9) * Math.PI * 2 + p.variant;
-        m.push(x, top, 0, a, 0);
-        const c = i & 1 ? 0x5c8f34 : 0x6da33c;
-        const seg: [number, number, number][] = [[0, 0, 0.55], [1.3, 0.55, 0.72], [2.6, 0.25, 0.6], [3.7, -0.9, 0.1]];
-        for (let k = 0; k < 3; k++) {
-          const [z0, y0, w0] = seg[k], [z1, y1, w1] = seg[k + 1];
-          for (const s of [-1, 1]) {
-            const A: [number, number, number] = [0, y0, z0], B: [number, number, number] = [w0 * s, y0 - 0.28, z0 + 0.15], C: [number, number, number] = [w1 * s, y1 - 0.28, z1 + 0.15], D: [number, number, number] = [0, y1, z1];
-            m.quad(A, B, C, D, c, { tex: 'leaf', shade: [1, 0.75, 0.75, 1] });
-            m.quad(D, C, B, A, c, { tex: 'leaf', shade: [0.7, 0.55, 0.55, 0.7] });
-          }
-        }
-        m.pop();
-      }
-      for (let i = 0; i < 4; i++) m.ball(x + Math.sin(i * 1.6) * 0.34, top - 0.25, Math.cos(i * 1.6) * 0.34, 0.24, i & 1 ? 0xb98a3a : 0x7da33c, { seg: 5 });
-    },
-    tree: () => {
-      m.cyl(0, 1.3, 0, 0.42, 0.3, 2.8, 6, 0x6b4a2e, { tex: 'wood' });
-      m.push(0.3, 2.9, 0, 0, 0, -0.5).cyl(0, 0.4, 0, 0.2, 0.12, 1.2, 5, 0x6b4a2e).pop();
-      const g = [0x4f7f35, 0x5f8f3a, 0x6f9a3c];
-      m.ball(0, 4.5, 0, 2.3, g[p.variant % 3], { tex: 'leaf', seg: 7, rough: 0.14, seed: p.variant, sy: 0.8 });
-      m.ball(1.3, 3.9, 0.7, 1.5, g[(p.variant + 1) % 3], { tex: 'leaf', seg: 6, rough: 0.14, seed: p.variant + 2, sy: 0.8 });
-      m.ball(-1.2, 4.0, -0.6, 1.6, g[(p.variant + 2) % 3], { tex: 'leaf', seg: 6, rough: 0.14, seed: p.variant + 4, sy: 0.8 });
-    },
+    palm: () => palm(m, p.variant),
+    tree: () => tree(m, p.variant),
     pole: () => {
       m.cyl(0, 4, 0, 0.19, 0.13, 8, 6, 0xa9a59c, { tex: 'concrete' });
       m.box(0, 7.4, 0, 1.9, 0.12, 0.12, 0x5f4026);
@@ -638,55 +600,3 @@ function build(m: MeshBuf, p: Prop, arena: Arena): void {
   void arena;
 }
 
-// ---------- langit ----------
-
-export class Sky {
-  readonly group = new THREE.Group();
-  constructor() {
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(420, 24, 12),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide, depthWrite: false, fog: false,
-        uniforms: { uRetro: retro.uRetro, uTime: retro.uTime },
-        vertexShader: 'varying vec3 vD; void main(){ vD=normalize(position); vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.); gl_Position=p.xyww; }',
-        fragmentShader: `varying vec3 vD; uniform float uTime; ${DITHER_GLSL}
-          float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5); }
-          float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
-          void main(){ vec3 d=normalize(vD); float y=max(d.y,0.);
-            vec3 c=mix(vec3(1.,.72,.42),vec3(.98,.80,.60),smoothstep(0.,.10,y));
-            c=mix(c,vec3(.50,.71,.80),smoothstep(.07,.34,y)); c=mix(c,vec3(.20,.42,.66),smoothstep(.3,.95,y));
-            float s=dot(d,normalize(vec3(0.,.155,1.)));
-            c+=vec3(1.,.55,.2)*pow(max(s,0.),24.)*.5; if(s>.9978) c=vec3(1.,.94,.72);
-            vec2 q=d.xz/(d.y+.16)*1.5+uTime*.006; float k=n(q)*.6+n(q*2.3+3.)*.4; float m=smoothstep(.54,.66,k)*smoothstep(.06,.22,y);
-            c=mix(c,mix(vec3(1.,.80,.62),vec3(1.,.95,.88),smoothstep(.6,.8,k)),m*.85);
-            gl_FragColor=vec4(pow(c,vec3(2.2)),1.);
-            #include <tonemapping_fragment>
-            #include <colorspace_fragment>
-            gl_FragColor.rgb=retroColor(gl_FragColor.rgb); }`,
-      }),
-    );
-    dome.renderOrder = -10;
-    dome.frustumCulled = false;
-    this.group.add(dome);
-    // dua gunung kembar dengan matahari di tengah: pemandangan wajib gambar anak SD
-    const m = new MeshBuf();
-    const mount = (x: number, z: number, r: number, h: number, c: number, seed: number): void => {
-      const n = 11;
-      const rows = [[1, 0], [0.62, 0.4], [0.3, 0.76], [0.1, 1]];
-      const at = (i: number, j: number): [number, number, number] => {
-        const a = ((j % n) / n) * Math.PI * 2;
-        const w = 1 + 0.16 * Math.sin((j % n) * 5.1 + seed + i);
-        return [x + Math.sin(a) * r * rows[i][0] * w, h * rows[i][1] - 12, z + Math.cos(a) * r * rows[i][0] * w];
-      };
-      for (let i = 0; i < 3; i++) for (let j = 0; j < n; j++) m.quad(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j), c, { shade: [0.85 + i * 0.06, 0.85 + i * 0.06, 0.95 + i * 0.06, 0.95 + i * 0.06] });
-    };
-    mount(-105, 330, 130, 112, 0x6f8fa6, 1);
-    mount(112, 325, 138, 118, 0x66879f, 2);
-    mount(-300, 210, 120, 50, 0x87a3a8, 3);
-    mount(310, 180, 130, 56, 0x87a3a8, 4);
-    for (let i = 0; i < 9; i++) { const a = Math.PI * (0.62 + (i / 8) * 0.76); mount(Math.sin(a) * 330, Math.cos(a) * 330, 90, 30 + (i % 3) * 10, 0x8fae8c, i + 5); }
-    const mm = new THREE.Mesh(m.geometry(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
-    mm.renderOrder = -9;
-    this.group.add(mm);
-  }
-}

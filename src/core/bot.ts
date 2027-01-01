@@ -105,7 +105,7 @@ function think(w: World, v: Vehicle, b: BotBrain): void {
   let score = Infinity;
   const lead = w.ranking()[0];
   for (const o of w.vehicles) {
-    if (o === v || !o.active || !o.alive) continue;
+    if (o.team === v.team || !o.active || !o.alive) continue;
     let s = v.p.flatDist(o.p);
     s *= 0.65 + 0.35 * (o.hp / o.def.hp);
     if (o.id === v.lastHitBy && v.lastHitT > 2) s *= 0.7;
@@ -123,6 +123,7 @@ function think(w: World, v: Vehicle, b: BotBrain): void {
 
   // kotak: servis saat sekarat, senjata saat kosong, atau yang memang searah
   b.pickup = -1;
+  if (v.boss) return; // bos tidak pernah berhenti memburu
   let ps = hurt < 0.45 ? 95 : ammo < 3 ? 60 : 16;
   for (let i = 0; i < w.pickupType.length; i++) {
     if (w.pickupT[i] > 0) continue;
@@ -225,7 +226,7 @@ function shoot(w: World, v: Vehicle, b: BotBrain, cmd: InputCmd, diff: (typeof D
     let ahead = 999;
     let behind = 999;
     for (const o of w.vehicles) {
-      if (o === v || !o.active || !o.alive) continue;
+      if (o.team === v.team || !o.active || !o.alive) continue;
       const d = v.p.flatDist(o.p);
       const off = Math.abs(wrapPi(Math.atan2(o.p.x - v.p.x, o.p.z - v.p.z) - yaw));
       near = Math.min(near, d);
@@ -234,7 +235,7 @@ function shoot(w: World, v: Vehicle, b: BotBrain, cmd: InputCmd, diff: (typeof D
     }
     const k = v.def.special;
     const ok =
-      k === 'telolet' ? near < 15 : k === 'tire' ? ahead < 60 : k === 'durian' ? ahead < 50 && ahead > 8 : k === 'barrels' ? behind < 25 : behind < 18 || near < 8;
+      k === 'telolet' ? near < 15 : k === 'tire' ? ahead < 60 : k === 'durian' ? ahead < 50 && ahead > 8 : k === 'barrels' ? behind < 25 : k === 'vortex' ? near < 13 : k === 'rooster' ? near < 55 : behind < 18 || near < 8;
     if (ok) cmd.btn |= BTN.special;
   }
 }

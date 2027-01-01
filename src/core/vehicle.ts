@@ -1,7 +1,7 @@
 import type { Arena } from './arena';
 import { PLAY_HALF } from './arena';
-import type { InputCmd, VehicleDef } from './defs';
-import { BTN, RULES, VEHICLES, WEAPONS } from './defs';
+import type { InputCmd, Kit, VehicleDef } from './defs';
+import { BTN, NO_KIT, RULES, VEHICLES, WEAPONS } from './defs';
 import { approach, clamp, clamp01, Q4, V3 } from './math';
 
 const SUSP = 0.15; // turun suspensi saat diam
@@ -21,6 +21,10 @@ export class Vehicle {
   name = '';
   isBot = true;
   active = false;
+  /** Satu tim tidak saling melukai; di duel tiap kursi satu tim sendiri */
+  team: number;
+  boss = false;
+  kit: Kit = NO_KIT;
 
   p = new V3();
   v = new V3();
@@ -43,6 +47,7 @@ export class Vehicle {
   cdSpecial = 0;
   smokeT = 0;
   smokeTick = 0;
+  vortexT = 0;
   slowT = 0;
   hornT = 0;
   flipT = 0;
@@ -62,11 +67,13 @@ export class Vehicle {
   fwdSpeed = 0;
   comp = [0, 0, 0, 0];
 
-  constructor(readonly id: number) {}
+  constructor(readonly id: number) { this.team = id; }
 
-  setDef(i: number): void {
+  /** tuned: hasil tune() untuk upgrade atau bos; tanpa itu kendaraan standar. */
+  setDef(i: number, tuned?: VehicleDef, kit: Kit = NO_KIT): void {
     this.defIdx = clamp(i | 0, 0, VEHICLES.length - 1);
-    this.def = VEHICLES[this.defIdx];
+    this.def = tuned ?? VEHICLES[this.defIdx];
+    this.kit = kit;
   }
 
   spawn(x: number, z: number, yaw: number, arena: Arena): void {
@@ -78,12 +85,12 @@ export class Vehicle {
     this.turbo = 100;
     this.heat = 0;
     this.overheated = false;
-    this.ammo = WEAPONS.map((w) => w.start);
+    this.ammo = WEAPONS.map((w) => w.start + this.def.ammo);
     this.weapon = 0;
     this.alive = true;
     this.respawnT = 0;
     this.shieldT = RULES.spawnShield;
-    this.cdGun = this.cdFire = this.cdSpecial = this.smokeT = this.slowT = this.flipT = this.airT = 0;
+    this.cdGun = this.cdFire = this.cdSpecial = this.smokeT = this.vortexT = this.slowT = this.flipT = this.airT = 0;
     this.lastHitBy = -1;
     this.lockId = -1;
   }
@@ -113,7 +120,12 @@ export function bodyCircles(d: VehicleDef): { r: number; off: number[] } {
   for (let i = 0; i < count; i++) off.push(-span + (2 * span * i) / (count - 1));
   return { r: rad, off };
 }
-export const CIRCLES = VEHICLES.map(bodyCircles);
+const circleCache = new WeakMap<VehicleDef, { r: number; off: number[] }>();
+function circles(d: VehicleDef): { r: number; off: number[] } {
+  let c = circleCache.get(d);
+  if (!c) circleCache.set(d, (c = bodyCircles(d)));
+  return c;
+}
 
 export function stepVehicle(v: Vehicle, cmd: InputCmd, arena: Arena, propAlive: Uint8Array, dt: number, hooks: StepHooks | null): void {
   const d = v.def;
@@ -285,7 +297,7 @@ function collideHull(v: Vehicle, arena: Arena, dt: number): void {
 
 function collideProps(v: Vehicle, arena: Arena, alive: Uint8Array, hooks: StepHooks | null): void {
   const d = v.def;
-  const c = CIRCLES[v.defIdx];
+  const c = circles(v.def);
   v.q.fwd(fw);
   const foot = v.p.y - d.ride;
   const head = v.p.y + d.hh;
@@ -366,8 +378,8 @@ export function collideVehicles(a: Vehicle, b: Vehicle, onRam: ((a: Vehicle, b: 
   if (Math.abs(a.p.y - b.p.y) > a.def.hh + b.def.hh + 0.2) return;
   const reach = a.def.hl + b.def.hl + 1;
   if (Math.abs(a.p.x - b.p.x) > reach || Math.abs(a.p.z - b.p.z) > reach) return;
-  const ca = CIRCLES[a.defIdx];
-  const cb = CIRCLES[b.defIdx];
+  const ca = circles(a.def);
+  const cb = circles(b.def);
   a.q.fwd(fw);
   b.q.fwd(f);
   let best = 0;

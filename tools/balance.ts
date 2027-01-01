@@ -8,8 +8,8 @@ let kills = 0;
 for (let g = 0; g < games; g++) {
   const w = new World(50 + g * 104729);
   w.difficulty = 1;
-  VEHICLES.forEach((_, i) => w.addPlayer(i, 'b' + i, i, true));
-  w.addPlayer(5, 'b5', g % VEHICLES.length, true);
+  // enam kursi, tujuh kendaraan: bergiliran supaya semua sering main
+  for (let i = 0; i < 6; i++) w.addPlayer(i, 'b' + i, (g + i) % VEHICLES.length, true);
   w.startMatch();
   const inp = w.vehicles.map(() => null);
   while (w.phase !== 2) { w.step(inp); w.events.length = 0; }

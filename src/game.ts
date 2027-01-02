@@ -3,8 +3,9 @@ import { Music } from './audio/music';
 import { Sfx } from './audio/sfx';
 import type { Arena } from './core/arena';
 import type { Kit, SimEvent } from './core/defs';
-import { EV, MAX_PLAYERS, tune } from './core/defs';
+import { DT, EV, MAX_PLAYERS, tune } from './core/defs';
 import { Q4, V3 } from './core/math';
+import { CIV_EV, KIND } from './core/traffic';
 import type { Gfx } from './gfx';
 import { U } from './gfx/lit';
 import { QUALITY } from './gfx/quality';
@@ -51,6 +52,7 @@ export class Game {
   private shownResult = false;
   private hitstop = 0;
   private stageT = 0;
+  private stageAcc = 0;
   private stageShift = 0.25;
   private frame = 0;
   private elapsed = 0;
@@ -67,8 +69,8 @@ export class Game {
     this.arena = gfx.arena;
     this.arenaView = gfx.arenaView;
     this.fx = new Fx(this.arena, this.arenaView.puddles, gfx.q);
-    this.view = new WorldView(this.arena, this.arenaView, this.fx);
-    this.view.tier = QUALITY.indexOf(gfx.q);
+    this.view = new WorldView(this.arena, this.arenaView, this.fx, QUALITY.indexOf(gfx.q));
+    this.view.crowd.onYell = (x, z, k) => this.sfx.yell(x, z, k);
     this.view.junk.cap = [5, 9, 16][this.view.tier];
     gfx.scene.add(this.view.group, this.fx.group);
     this.chase = new ChaseCam(this.cam);
@@ -84,6 +86,8 @@ export class Game {
 
     this.stage = new World(3, this.arena);
     this.stage.pickupT.fill(1); // panggung menu tanpa kotak
+    this.stage.traffic.closed = [0, 1]; // jalan tempat mobil dipajang
+    this.stage.traffic.reset();
     this.stagePose = this.stage.vehicles.map(() => ({ p: new V3(), q: new Q4() }));
     this.setStage(this.set.def);
 
@@ -121,7 +125,7 @@ export class Game {
     this.menu.show('menu');
 
     const q = new URLSearchParams(location.search);
-    if (q.has('room')) this.menu.show('online');
+    if (q.has('room')) { this.menu.show('online'); this.menu.invite(q.get('room') ?? ''); }
     if (q.has('test')) this.installHooks();
   }
 
@@ -199,15 +203,20 @@ export class Game {
     this.session?.dispose();
     this.session = null;
     this.menu.show('wait');
-    let ws: WebSocket;
+    let s: NetSession;
     try {
-      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${server}/ws`);
+      const open = (): SocketLike => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${server}/ws`) as unknown as SocketLike;
+      s = new NetSession(open, this.arena, this.set.name.trim() || 'Pemain', this.set.def, join);
     } catch {
       this.menu.show('online');
       this.menu.error('Alamat server tidak valid.');
       return;
     }
-    const s = new NetSession(ws as unknown as SocketLike, this.arena, this.set.name.trim() || 'Pemain', this.set.def, join);
+    s.onLost = (lost) => {
+      if (this.session !== s) return;
+      if (lost) this.hud.banner('Sinyal putus', 'menyambung lagi, mobilmu dijaga bot', 'red', 40);
+      else { this.hud.banner('Tersambung lagi', '', 'green', 1.4); this.view.clear(); }
+    };
     s.onReady = () => {
       if (this.pendingNet !== s) return;
       this.pendingNet = null;
@@ -249,7 +258,7 @@ export class Game {
     this.paused = !this.paused;
     this.input.enabled = !this.paused;
     this.input.reset();
-    if (this.paused) this.menu.pause(s.online ? (s as NetSession).code : '');
+    if (this.paused) this.menu.pause(s.online ? (s as NetSession).code : '', s.online ? (s as NetSession).ping : 0);
     else this.menu.show(null);
   }
 
@@ -309,6 +318,10 @@ export class Game {
     if (e.t === EV.scrap && e.a === id) { pr.pick(Math.round(e.v)); this.hud.loot(pr.picked); }
     else if (e.t === EV.kill && e.a === id && e.b !== id) pr.kill(Math.round(e.v), w.vehicles[e.b]?.boss === true);
     else if (e.t === EV.wave && e.b !== 1) pr.wave(e.a);
+    else if (e.t === EV.civ && e.b === CIV_EV.dead) { const k = Math.round(e.v); if (k >> 3 === id + 1 && (k & 7) === KIND.box) pr.box(); } else if (e.t === EV.smash) {
+      const o = w.arena.props[e.a | (e.b << 8)], q = s.poses[id].p;
+      if (o && (o.kind === 'stall' || o.kind === 'warung' || o.kind === 'cart') && w.vehicles[id].alive && Math.hypot(q.x - o.x, q.z - o.z) < 6.5) pr.lapak();
+    }
     const p = s.poses[id].p, d = Math.hypot(e.x - p.x, e.z - p.z);
     if (e.t === EV.explode || e.t === EV.kill || e.t === EV.telolet || e.t === EV.fling) {
       if (d < 45) { this.heat = Math.min(1, this.heat + 0.13); this.music.duck((1 - d / 45) * Math.min(1, e.v / 7 + (e.t === EV.kill ? 1 : 0.2))); }
@@ -332,7 +345,7 @@ export class Game {
   private onEvent(e: SimEvent, s: Session): void {
     this.tally(e, s);
     this.fx.handle(e, s.world, s.localId, this.cam.position.x, this.cam.position.z);
-    this.view.onEvent(e);
+    this.view.onEvent(e, s.localId);
     this.hud.handle(e, s.world, s.localId);
     this.sfx.handle(e, s.localId);
     if (e.t === EV.start) this.sfx.ui('start');
@@ -394,7 +407,7 @@ export class Game {
       }
       this.sfx.listener(s.poses[s.localId].p.x, s.poses[s.localId].p.z, this.chase.yaw);
       this.sfx.engineTick(s.world, s.poses, s.localId, !(this.paused && !s.online) && !this.shownResult);
-      this.view.update(s.world, s.poses, fxDt);
+      this.view.update(s.world, s.poses, fxDt, s.civPoses, s.localId);
       this.cam.updateMatrixWorld();
       this.hud.update(s.world, s.localId, s.poses, this.cam, this.input.cmd.weapon, fxDt, cmd.btn);
       this.follow(s.poses[s.localId].p);
@@ -408,6 +421,8 @@ export class Game {
       v.p.copy(pose.p);
       v.q.copy(pose.q);
       v.fwdSpeed = 0;
+      for (this.stageAcc = Math.min(0.1, this.stageAcc + dt); this.stageAcc >= DT; this.stageAcc -= DT) this.stage.traffic.step(DT);
+      this.stage.events.length = 0;
       this.view.update(this.stage, this.stagePose, dt);
       const wide = this.cam.aspect;
       const dist = (wide < 1 ? 14 : 8.6) + v.def.hl * 1.1;
@@ -475,7 +490,7 @@ export class Game {
           this.chase.update(s.world.vehicles[0], s.poses[0], this.arena, s.world.propAlive, 1 / 60, false);
           this.fx.ambient(s.world, s.poses, this.cam.position.x, this.cam.position.z, 1 / 60);
           this.fx.update(1 / 60);
-          this.view.update(s.world, s.poses, 1 / 60);
+          this.view.update(s.world, s.poses, 1 / 60, s.civPoses, 0);
         }
       }
       return s;
@@ -529,7 +544,7 @@ export class Game {
             this.chase.update(me, s.poses[0], this.arena, w.propAlive, 1 / 60, false);
             this.fx.ambient(w, s.poses, this.cam.position.x, this.cam.position.z, 1 / 60);
             this.fx.update(1 / 60);
-            this.view.update(w, s.poses, 1 / 60);
+            this.view.update(w, s.poses, 1 / 60, s.civPoses, 0);
           } };
           go(20);
           for (let i = 0; i < 4; i++) { w.damage(foe, foe.def.hp * 0.2, 0, new V3(foe.p.x + Math.sin(i * 2) * 5, foe.p.y, foe.p.z + Math.cos(i * 2) * 5)); go(6); }
@@ -551,7 +566,7 @@ export class Game {
             this.chase.update(me, s.poses[0], this.arena, w.propAlive, 1 / 60, false);
             this.fx.ambient(w, s.poses, this.cam.position.x, this.cam.position.z, 1 / 60);
             this.fx.update(1 / 60);
-            this.view.update(w, s.poses, 1 / 60);
+            this.view.update(w, s.poses, 1 / 60, s.civPoses, 0);
           }
           return { state: name };
         }
@@ -595,7 +610,7 @@ export class Game {
             this.chase.update(s.world.vehicles[0], s.poses[0], this.arena, s.world.propAlive, 1 / 60, false);
             this.fx.ambient(s.world, s.poses, this.cam.position.x, this.cam.position.z, 1 / 60);
             this.fx.update(1 / 60);
-            this.view.update(s.world, s.poses, 1 / 60);
+            this.view.update(s.world, s.poses, 1 / 60, s.civPoses, 0);
           }
         } else if (name === 'result') { const s = run(60); this.shownResult = true; this.menu.result(s.world, 0, false, this.progress.endDuel({ rank: 2, kills: 6, level: 1, online: false })); }
         else if (name.startsWith('gelombang-')) {
@@ -610,7 +625,7 @@ export class Game {
             this.chase.update(s.world.vehicles[0], s.poses[0], this.arena, s.world.propAlive, 1 / 60, false);
             this.fx.ambient(s.world, s.poses, this.cam.position.x, this.cam.position.z, 1 / 60);
             this.fx.update(1 / 60);
-            this.view.update(s.world, s.poses, 1 / 60);
+            this.view.update(s.world, s.poses, 1 / 60, s.civPoses, 0);
           }
         } else if (name === 'tumbang') { this.startLocal(true, 'waves'); this.shownResult = true; this.menu.waveResult(7, 31, 5, this.progress.endWaves({ wave: 7, kills: 31, level: 1, best: 5 })); }
         else if (name === 'online' || name === 'help' || name === 'settings' || name === 'garage' || name === 'goals') { this.toMenu(); this.menu.show(name); }

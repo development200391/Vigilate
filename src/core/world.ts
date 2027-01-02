@@ -4,6 +4,8 @@ import type { InputCmd, Kit, SimEvent } from './defs';
 import { BOT_NAMES, BTN, CAUSE, COMMON, DIFFICULTY, DT, emptyCmd, EV, MAX_PLAYERS, PICKUP, PROJ, RULES, SCRAP, tune, VEHICLES, WEAPON, WEAPONS } from './defs';
 import { clamp, clamp01, Rng, V3, wrapPi } from './math';
 import { collideVehicles, stepVehicle, Vehicle } from './vehicle';
+import type { Civ } from './traffic';
+import { CIV_EV, CIVIL, KIND, Traffic } from './traffic';
 import { Waves } from './waves';
 
 export interface Projectile {
@@ -42,6 +44,8 @@ export class World {
   projectiles: Projectile[] = [];
   readonly propAlive: Uint8Array;
   readonly propHp: Float32Array;
+  /** Hitung mundur sampai barang yang hancur dibangun lagi */
+  private readonly propT: Float32Array;
   readonly pickupType: Uint8Array;
   readonly pickupT: Float32Array; // 0 = tersedia
   readonly brains: BotBrain[] = [];
@@ -54,6 +58,7 @@ export class World {
   /** Mode Bertahan; null = duel biasa */
   waves: Waves | null = null;
   rng: Rng;
+  readonly traffic = new Traffic(this);
   private nextId = 1;
   private readonly cmds: InputCmd[] = [];
 
@@ -63,6 +68,7 @@ export class World {
     const n = this.arena.props.length;
     this.propAlive = new Uint8Array(n);
     this.propHp = new Float32Array(n);
+    this.propT = new Float32Array(n);
     this.pickupType = new Uint8Array(this.arena.pickups.length);
     this.pickupT = new Float32Array(this.arena.pickups.length);
     for (let i = 0; i < MAX_PLAYERS; i++) {
@@ -128,6 +134,7 @@ export class World {
       v.alive = false;
     }
     for (const v of this.vehicles) if (v.active) this.respawn(v, true);
+    this.traffic.reset();
     this.waves?.reset();
   }
 
@@ -230,8 +237,10 @@ export class World {
         if (vb.active && vb.alive) collideVehicles(va, vb, this.onRam);
       }
     }
+    this.traffic.step(dt);
     this.stepProjectiles(dt);
     this.stepPickups(dt);
+    if (this.tick % 30 === 0) this.rebuild(0.5);
     if (play) this.waves?.step(dt);
   }
 
@@ -363,7 +372,10 @@ export class World {
   private stepVortex(v: Vehicle, dt: number): void {
     v.vortexT -= dt;
     const last = v.vortexT <= 0;
-    if (last) this.emit(EV.fling, v.id, 0, 12, v.p);
+    if (last) {
+      this.emit(EV.fling, v.id, 0, 12, v.p);
+      this.traffic.shove(v.p, 12, 17, 8);
+    }
     for (const o of this.vehicles) {
       if (o.team === v.team || !o.active || !o.alive) continue;
       dir.copy(v.p).sub(o.p);
@@ -433,11 +445,27 @@ export class World {
     dir.z += this.rng.range(-0.015, 0.015);
     dir.norm();
     const end = muzzle.clone().addS(dir, RULES.gunRange);
-    const k = this.arena.raycast(muzzle, end, this.propAlive);
+    let k = this.arena.raycast(muzzle, end, this.propAlive);
     const prop = this.arena.hitProp;
+    const civ = this.civHit(muzzle, end, 0.1, k);
+    if (civ) k = this.civAt;
     end.copy(muzzle).addS(dir, RULES.gunRange * k);
     this.emit(EV.shot, v.id, 255, k < 1 ? 1 : 0, muzzle, end);
-    if (prop >= 0) this.hitProp(prop, RULES.gunDamage * 1.6 * v.def.dmg, v.id);
+    if (civ) this.traffic.hurt(civ, RULES.gunDamage * v.def.dmg, v.id, muzzle);
+    else if (prop >= 0) this.hitProp(prop, RULES.gunDamage * 1.6 * v.def.dmg, v.id);
+  }
+
+  private civAt = 1;
+  /** Kendaraan warga pertama di garis p0-p1; letaknya (0-1) ditaruh di civAt. */
+  private civHit(p0: V3, p1: V3, pad: number, max = 1): Civ | null {
+    let best: Civ | null = null;
+    this.civAt = max;
+    for (const c of this.traffic.list) {
+      if (!c.on) continue;
+      const t = bodyHit(c.v, p0, p1, pad, p0.dist(p1));
+      if (t >= 0 && t < this.civAt) { this.civAt = t; best = c; }
+    }
+    return best;
   }
 
   private spawnProj(type: number, owner: number, p: V3, v: V3, ttl: number, target = -1): Projectile {
@@ -521,6 +549,7 @@ export class World {
         o.slowT = Math.max(o.slowT, 1.2);
         this.damage(o, 25 * k * v.def.dmg * this.botDamage(v.id), v.id, v.p, CAUSE.special);
       }
+      this.traffic.shove(v.p, 20, 20, 8);
       for (let i = 0; i < this.arena.props.length; i++) {
         const p = this.arena.props[i];
         if (p.smash && this.propAlive[i] && Math.hypot(p.x - v.p.x, p.z - v.p.z) < 15) this.breakProp(i, v.id, 14);
@@ -639,10 +668,16 @@ export class World {
       if (o.id === p.owner && (!armed || p.age < (p.type === PROJ.mine ? 1.6 : 0.8) || p.type === PROJ.homing || p.type === PROJ.tire || p.type === PROJ.rooster || p.type === PROJ.rocket)) continue;
       if (!armed) continue;
       const pad = p.type === PROJ.mine ? 0.9 : p.type === PROJ.tire || p.type === PROJ.barrel ? 0.55 : 0.3;
-      if (hitsBody(o, a, b, pad)) {
+      if (bodyHit(o, a, b, pad, 3) >= 0) {
         this.explode(p, o.id);
         return false;
       }
+    }
+    // kena kendaraan warga; ranjau tetap menunggu musuh sungguhan
+    if (armed && p.type !== PROJ.mine && this.civHit(a, b, 0.3)) {
+      p.p.copy(a).addS(p.v, dt * this.civAt);
+      this.explode(p, -1);
+      return false;
     }
     // kena dunia
     if (p.type !== PROJ.mine || !p.grounded) {
@@ -736,7 +771,21 @@ export class World {
   }
 
   private dropScrap(v: Vehicle): void {
-    const n = v.boss ? SCRAP.bossDrop : this.waves ? SCRAP.drop - 1 : SCRAP.drop;
+    this.scatter(v, v.boss ? SCRAP.bossDrop : this.waves ? SCRAP.drop - 1 : SCRAP.drop);
+  }
+
+  /** Kendaraan warga hancur: pengemudinya melompat keluar (di tampilan), muatannya berserakan, tangki meledak besar. */
+  civDown(c: Civ, by: number): void {
+    const v = c.v, at = v.p.clone(), tank = c.kind === KIND.tangki;
+    this.emit(EV.civ, c.id, CIV_EV.dead, c.kind + (by + 1) * 8, at, v.v);
+    if (by >= 0) this.vehicles[by].special = Math.min(100, this.vehicles[by].special + 8);
+    this.scatter(v, CIVIL[c.kind].scrap);
+    if (c.kind === KIND.motor) return;
+    this.emit(EV.explode, Math.max(0, by), 100, tank ? 9.5 : 4.5, at);
+    if (tank) this.blast(at, 9.5, 40, 17, by, -1, CAUSE.boom);
+  }
+
+  private scatter(v: Vehicle, n: number): void {
     for (let i = 0; i < n; i++) {
       const t = (i / n) * Math.PI * 2 + this.rng.range(0, 1), s = this.rng.range(3, 7);
       a.copy(v.p);
@@ -764,6 +813,7 @@ export class World {
       o.w.z += this.rng.range(-1, 1) * imp * 0.18;
       this.damage(o, dmg * k * self * botScale, owner, c, cause);
     }
+    this.traffic.blast(c, radius, dmg * botScale, push, owner);
     for (let i = 0; i < this.arena.props.length; i++) {
       const p = this.arena.props[i];
       if (p.hp <= 0 || !this.propAlive[i]) continue;
@@ -778,10 +828,22 @@ export class World {
     if (this.propHp[i] <= 0) this.breakProp(i, owner, 8);
   }
 
-  private breakProp(i: number, owner: number, speed: number): void {
+  /** Warga membangun lagi yang sudah lama hancur, asal tidak ada yang parkir di situ. */
+  private rebuild(dt: number): void {
+    for (let i = 0; i < this.propAlive.length; i++) {
+      if (this.propAlive[i] || (this.propT[i] -= dt) > 0) continue;
+      const p = this.arena.props[i], r = Math.hypot(p.hx, p.hz) + 7;
+      if (this.vehicles.some((v) => v.active && v.alive && Math.hypot(v.p.x - p.x, v.p.z - p.z) < r) || this.traffic.list.some((c) => c.on && Math.hypot(c.v.p.x - p.x, c.v.p.z - p.z) < r)) continue;
+      this.propAlive[i] = 1;
+      this.propHp[i] = p.hp;
+    }
+  }
+
+  breakProp(i: number, owner: number, speed: number): void {
     if (!this.propAlive[i]) return;
     this.propAlive[i] = 0;
     const p = this.arena.props[i];
+    this.propT[i] = (p.h > 5 ? 75 : p.explosive ? 50 : 40) + this.rng.range(0, 20);
     const at = new V3(p.x, p.y + 0.6, p.z);
     const by = owner >= 0 ? this.vehicles[owner].v : at;
     this.emit(EV.smash, i & 255, i >> 8, speed, at, by);
@@ -853,10 +915,10 @@ export class World {
 
 const la = new V3();
 const lb = new V3();
-/** Ruas garis a-b terhadap kotak bodi kendaraan (diperbesar pad). */
-function hitsBody(o: Vehicle, p0: V3, p1: V3, pad: number): boolean {
-  const reach = o.def.hl + pad + 2;
-  if (Math.abs(o.p.x - p1.x) > reach + 3 || Math.abs(o.p.z - p1.z) > reach + 3) return false;
+/** Ruas garis a-b terhadap kotak bodi kendaraan (diperbesar pad): letak masuk 0-1, atau -1. len = panjang garis terjauh. */
+function bodyHit(o: Vehicle, p0: V3, p1: V3, pad: number, len: number): number {
+  const reach = o.def.hl + pad + 2 + len;
+  if (Math.abs(o.p.x - p1.x) > reach || Math.abs(o.p.z - p1.z) > reach) return -1;
   o.q.invRot(la.copy(p0).sub(o.p), la);
   o.q.invRot(lb.copy(p1).sub(o.p), lb);
   const hx = o.def.hw + pad;
@@ -871,14 +933,14 @@ function hitsBody(o: Vehicle, p0: V3, p1: V3, pad: number): boolean {
   ];
   for (const [s, d, h] of ax) {
     if (Math.abs(d) < 1e-7) {
-      if (Math.abs(s) > h) return false;
+      if (Math.abs(s) > h) return -1;
       continue;
     }
     const x = (-h - s) / d;
     const y = (h - s) / d;
     t0 = Math.max(t0, Math.min(x, y));
     t1 = Math.min(t1, Math.max(x, y));
-    if (t0 > t1) return false;
+    if (t0 > t1) return -1;
   }
-  return true;
+  return t0;
 }

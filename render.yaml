@@ -1,0 +1,17 @@
+# Server Vigilate di Render (https://render.com). Buka dashboard Render, pilih New > Blueprint, lalu pilih repo ini.
+# Hasil build (dist dan dist-server) sudah ikut di repo, jadi tidak perlu memasang apa-apa.
+# Habis mengubah kode: jalankan "npm run build" dulu, baru commit dan push.
+services:
+  - type: web
+    name: vigilate
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: echo "tidak perlu build"
+    startCommand: node dist-server/server.mjs
+    healthCheckPath: /info
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: MAX_ROOMS
+        value: "5"

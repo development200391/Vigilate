@@ -107,6 +107,7 @@ input::placeholder { color: rgb(255 248 230 / .45); }
 .note { color: var(--dim); line-height: 1.25; }
 .note b { color: var(--chalk); }
 .err { color: #ff8b97; font-weight: 700; min-height: 1.3em; }
+.err.info { color: var(--yellow); }
 .qr { background: #fff; padding: 10px; border-radius: 3px; width: min(190px, 100%); line-height: 0; }
 .qr svg { width: 100%; height: auto; fill: #000; }
 .lan { -webkit-user-select: text; user-select: text; font-weight: 700; font-size: 20px; color: var(--yellow); overflow-wrap: anywhere; }

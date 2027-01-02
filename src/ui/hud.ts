@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Arena } from '../core/arena';
 import type { SimEvent } from '../core/defs';
 import { BTN, CAUSE, EV, MAX_PLAYERS, PICKUP_NAMES, RULES, WAVE, WEAPONS } from '../core/defs';
+import { KIND } from '../core/traffic';
 import type { World } from '../core/world';
 import type { Pose } from '../net/session';
 import { PICKUP_COLORS } from '../view/vehicles';
@@ -332,6 +333,17 @@ export class Hud {
       if (q > S / 2 - 12) continue;
       g.fillStyle = `#${PICKUP_COLORS[w.pickupType[i]].toString(16).padStart(6, '0')}`;
       g.fillRect(x - 3, y - 3, 6, 6);
+    }
+    // warga: titik kecil; mobil box kuning (isinya banyak), tangki jingga (meledak)
+    for (const c of w.traffic.list) {
+      if (!c.on) continue;
+      const [x, y, q] = at(c.v.p.x, c.v.p.z);
+      if (q > S / 2 - 12) continue;
+      const big = c.kind === KIND.box || c.kind === KIND.tangki;
+      g.fillStyle = '#15131c';
+      g.beginPath(); g.arc(x, y, big ? 5.5 : 4, 0, 7); g.fill();
+      g.fillStyle = c.kind === KIND.box ? '#ffe27a' : c.kind === KIND.tangki ? '#ff8a1e' : '#aeb4bd';
+      g.beginPath(); g.arc(x, y, big ? 4 : 2.6, 0, 7); g.fill();
     }
     for (const v of w.vehicles) {
       if (!v.active || !v.alive || v.id === id) continue;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Arena } from '../core/arena';
+import type { Arena, PropKind } from '../core/arena';
 import type { SimEvent } from '../core/defs';
 import { EV, MAX_PLAYERS, NO_KIT, PROJ, VEHICLES } from '../core/defs';
 import { V3 } from '../core/math';
@@ -8,9 +8,13 @@ import type { World } from '../core/world';
 import type { Pose } from '../net/session';
 import type { Kit, VehicleDef } from '../core/defs';
 import type { ArenaView } from './arenaView';
+import { FRUIT, pieces } from './civil';
+import { Crowd } from './crowd';
 import type { CarGeo, Loosened } from './damage';
 import { CarDamage } from './damage';
 import { JunkYard } from './junk';
+import { MeshBuf } from './meshbuf';
+import { TrafficView } from './trafficView';
 import type { Fx } from './fx';
 import { dropLit, litMaterial, U } from '../gfx/lit';
 import { MAT } from '../gfx/mats';
@@ -51,6 +55,8 @@ const X = new THREE.Vector3(1, 0, 0);
 const loc = new V3();
 const wp = new V3();
 const PROJ_CAP = 36;
+/** Banyaknya corak berbeda tiap jenis barang, supaya potongannya bisa dipakai bersama */
+const LOOKS: Partial<Record<PropKind, number>> = { warung: 3, stall: 4, cart: 2, motor: 4, kursi: 3, tong: 3, jemuran: 4 };
 
 /** Menggambar kendaraan, roda, proyektil, dan kotak dari keadaan World. Tidak pernah mengubah simulasi. */
 export class WorldView {
@@ -61,19 +67,25 @@ export class WorldView {
   private picks: THREE.InstancedMesh[];
   private t = 0;
   readonly junk: JunkYard;
+  readonly traffic: TrafficView;
+  readonly crowd: Crowd;
+  private civPoses: readonly Pose[] = [];
+  private civs: World['traffic']['list'] = [];
   private junkMat: THREE.ShaderMaterial;
   private burntMat: THREE.ShaderMaterial;
   private poses: readonly Pose[] = [];
   /** Kendaraan terkunci tampil sebagai bayangan hitam di panggung menu */
   secret = false;
-  /** Tingkat grafis saat model dibuat */
-  tier = 2;
-
-  constructor(private arena: Arena, private arenaView: ArenaView, private fx: Fx) {
+  constructor(private arena: Arena, private arenaView: ArenaView, private fx: Fx, /** Tingkat grafis saat model dibuat */ readonly tier: number) {
     const wheel = buildWheel().geometry();
     this.wheels = new THREE.InstancedMesh(wheel, MAT.solid, MAX_PLAYERS * 4);
     this.junk = new JunkYard(arena, wheel, MAT.solid);
-    this.group.add(this.junk.group);
+    this.traffic = new TrafficView(this.junk, fx);
+    this.traffic.tier = tier;
+    this.crowd = new Crowd(arena, tier);
+    this.traffic.onEject = (x, y, z, vx, vz, k) => this.crowd.eject(x, y, z, vx, vz, k);
+    this.crowd.onPuff = (x, y, z, n) => fx.feathers(x, y, z, n);
+    this.group.add(this.junk.group, this.traffic.group, this.crowd.group);
     this.junkMat = litMaterial('vehicle', { uFlash: { value: new THREE.Vector3() }, uHurt: { value: 0.12 }, uBrake: { value: 0 }, uShade: { value: 1 } });
     this.burntMat = litMaterial('vehicle', { uFlash: { value: new THREE.Vector3() }, uHurt: { value: 0.95 }, uBrake: { value: 0 }, uShade: { value: 1 } });
     this.projs = buildProjectiles().map((m) => new THREE.InstancedMesh(m.geometry(), MAT.solid, PROJ_CAP));
@@ -89,6 +101,7 @@ export class WorldView {
   private warm: [number, number][] = VEHICLES.flatMap((_, d) => [[d, 0], [d, 1]] as [number, number][]);
   /** Siapkan satu model kendaraan di waktu santai, supaya musuh baru tidak membuat gambar tersendat. */
   warmUp(): void {
+    if (this.warmTurn = !this.warmTurn) { if (this.traffic.warmUp()) return; if (this.warmPieces()) return; }
     const n = this.warm.pop();
     if (n) vehicleGeo(geoKey(n[0], n[1], NO_KIT, this.tier), n[0], n[1], NO_KIT, this.tier);
   }
@@ -127,6 +140,8 @@ export class WorldView {
   /** Mulai pertandingan baru: semua bodi mulus, arena bersih dari rongsokan. */
   clear(): void {
     this.junk.clear();
+    this.traffic.clear();
+    this.crowd.clear();
     this.bodies.forEach((b, i) => { if (b) this.free(b); this.bodies[i] = null; });
   }
 
@@ -183,7 +198,46 @@ export class WorldView {
   }
   private defOf(b: Body): number { return Number(b.key.slice(0, b.key.indexOf('-'))); }
 
-  onEvent(e: SimEvent): void {
+  // ---------- barang jalanan yang pecah ----------
+
+  private warmTurn = false;
+  private bits = new Map<string, { body: THREE.BufferGeometry; sign: THREE.BufferGeometry | null }>();
+  private toWarm: number[] | null = null;
+  private bit(p: Arena['props'][number], k: number): { body: THREE.BufferGeometry; sign: THREE.BufferGeometry | null } {
+    const key = `${p.kind}-${p.variant % (LOOKS[p.kind] ?? 1)}-${k}`;
+    let g = this.bits.get(key);
+    if (!g) { const m = new MeshBuf(); pieces(p)[k].make(m); g = { body: m.geometry(), sign: m.signGeometry() }; this.bits.set(key, g); }
+    return g;
+  }
+  private warmPieces(): boolean {
+    this.toWarm ??= this.arena.props.map((_, i) => i).filter((i) => pieces(this.arena.props[i]).length > 0);
+    const i = this.toWarm.pop();
+    if (i === undefined) return false;
+    pieces(this.arena.props[i]).forEach((_, k) => this.bit(this.arena.props[i], k));
+    return true;
+  }
+  /** Lapak dan perabot pecah jadi potongan yang terpental searah tabrakan; buahnya menggelinding. */
+  private shatter(i: number, e: SimEvent): void {
+    const p = this.arena.props[i], list = pieces(p), r = (k: number): number => (Math.random() - 0.5) * k, yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.yaw), sp = Math.hypot(e.x2, e.z2), light = list.length < 3 ? 1.05 : 0.7;
+    list.forEach((q, k) => {
+      const g = this.bit(p, k), obj = new THREE.Group(), at = new THREE.Vector3(q.at[0], q.at[1], q.at[2]).applyQuaternion(yaw);
+      const mesh = new THREE.Mesh(g.body, MAT.solid);
+      mesh.layers.set(LAYER.dynamic); obj.add(mesh);
+      if (g.sign) { const s = new THREE.Mesh(g.sign, MAT.sign); s.layers.set(LAYER.dynamic); obj.add(s); }
+      const sheet = q.half[1] < 0.08 && q.half[0] > 1.2;
+      this.junk.add({
+        obj, wheel: null, p: at.clone().add(new THREE.Vector3(p.x, p.y, p.z)), q: yaw.clone(), half: new THREE.Vector3(...q.half).max(MIN), scale: 1, heavy: 0.1, street: true, life: 7 + Math.random() * 5,
+        v: new THREE.Vector3(e.x2 * light * (0.6 + Math.random() * 0.5) + at.x * 1.4 + r(3), 2.5 + sp * 0.12 + Math.random() * 3 + (sheet ? 1.2 : 0), e.z2 * light * (0.6 + Math.random() * 0.5) + at.z * 1.4 + r(3)),
+        w: new THREE.Vector3(r(sheet ? 5 : 13), r(7), r(sheet ? 5 : 13)),
+      });
+    });
+    const n = p.kind === 'stall' ? [8, 14, 20][this.tier] : p.kind === 'warung' ? 5 : 0, c = FRUIT[p.variant % FRUIT.length];
+    for (let k = 0; k < n; k++) { const a = Math.random() * 6.28, d = Math.random() * 1.8; this.junk.ball(p.x + Math.sin(a) * d, p.y + 1.3, p.z + Math.cos(a) * d * 0.5, e.x2 * (0.3 + Math.random() * 0.7) + r(6), 2 + Math.random() * 5, e.z2 * (0.3 + Math.random() * 0.7) + r(6), 0.12 + Math.random() * 0.1, c[k % 3]); }
+  }
+
+  onEvent(e: SimEvent, localId = -1): void {
+    this.crowd.onEvent(e, localId);
+    if (e.t === EV.civ) { this.traffic.onEvent(e, this.civPoses, this.civs); return; }
     if (e.t === EV.hit) {
       const b = this.bodies[e.a];
       const q = this.poses[e.a]?.q;
@@ -195,8 +249,10 @@ export class WorldView {
         if (b.alive) b.dmg.hit(P.set(wp.x, wp.y, wp.z), e.v, Math.max(0, (b.hp - e.v) / b.def.hp), Math.random);
       }
     } else if (e.t === EV.kill) this.wreck(e.b, e);
- else if (e.t === EV.smash) {
-      this.arenaView.setFallDir(e.a | (e.b << 8), Math.atan2(e.x2, e.z2));
+    else if (e.t === EV.smash) {
+      const i = e.a | (e.b << 8);
+      this.arenaView.setFallDir(i, Math.atan2(e.x2, e.z2));
+      if (this.arena.props[i]) this.shatter(i, e);
     }
   }
 
@@ -208,9 +264,13 @@ export class WorldView {
     this.cz = z;
   }
 
-  update(w: World, poses: readonly Pose[], dt: number, hideId = -1): void {
+  update(w: World, poses: readonly Pose[], dt: number, civPoses: readonly Pose[] = w.traffic.list.map((c) => c.v), localId = -1, hideId = -1): void {
     this.t += dt;
     this.poses = poses;
+    this.civPoses = civPoses;
+    this.civs = w.traffic.list;
+    this.traffic.update(w, civPoses, dt, this.cx, this.cz);
+    this.crowd.update(w, poses, civPoses, dt, localId);
     const cars = U.uCars.value as THREE.Vector4[];
     w.vehicles.forEach((v, i) => { const q = poses[i].p; if (v.active && v.alive) cars[i].set(q.x, q.y - v.def.ride, q.z, Math.hypot(v.v.x, v.v.z)); else cars[i].set(0, -99, 0, -1); });
     this.arenaView.sync(w.propAlive, dt);

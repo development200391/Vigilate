@@ -126,3 +126,57 @@ test('bertahan: gelombang mulai, musuh datang, dan hasilnya jadi rongsokan', asy
   await expect(page.locator('.screen h2', { hasText: 'Tumbang di gelombang 1' })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('jalanan hidup: lalu lintas jalan, lapak pecah lalu kembali, warga tidak pernah tertabrak', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/?test=1&grafis=0');
+  await page.waitForFunction(() => window.__THREE_GAME_TEST_HOOKS__, undefined, { timeout: 60_000 });
+  const r = await page.evaluate(() => {
+    type V3 = { x: number; y: number; z: number; clone(): V3 };
+    type Pose = { p: V3; q: { invRot(a: V3, out: V3): V3 } };
+    type Car = { active: boolean; alive: boolean; p: V3; v: V3; kills: number; def: { hw: number; hl: number; hh: number } };
+    type S = { update(dt: number, c: unknown): void; takeEvents(): { t: number }[]; poses: Pose[]; civPoses: Pose[]; world: { phase: number; phaseT: number; vehicles: Car[]; propAlive: Uint8Array; arena: { props: { kind: string }[] }; breakProp(i: number, by: number, v: number): void; traffic: { list: { on: boolean; v: Car }[] } } };
+    type G = { testSeed: number; startLocal(s: boolean): void; session: S; view: { onEvent(e: unknown, id: number): void; junk: { count: number }; crowd: { men: { mode: string; x: number; y: number; z: number }[]; update(w: unknown, a: Pose[], b: Pose[], dt: number, id: number): void } } };
+    const g = window.__VIGILATE__ as G;
+    g.testSeed = 91;
+    g.startLocal(true);
+    const s = g.session, w = s.world, cmd = { steer: 0, throttle: 0, btn: 0, weapon: 0 };
+    w.phase = 1;
+    const from = w.traffic.list.map((c) => c.v.p.clone());
+    let hit = 0, jumps = 0, moved = 0;
+    const stall = w.arena.props.findIndex((p) => p.kind === 'stall');
+    w.breakProp(stall, -1, 12);
+    for (const e of s.takeEvents()) g.view.onEvent(e, 0);
+    const junk = g.view.junk.count, gone = w.propAlive[stall] === 0;
+    for (let i = 0; i < 60 * 70; i++) {
+      w.phaseT = 200;
+      for (const v of w.vehicles) v.kills = 0;
+      s.update(1 / 60, cmd);
+      for (const e of s.takeEvents()) g.view.onEvent(e, 0);
+      g.view.crowd.update(w, s.poses, s.civPoses, 1 / 60, 0);
+      if (i === 240) moved = w.traffic.list.filter((c, k) => Math.hypot(c.v.p.x - from[k].x, c.v.p.z - from[k].z) > 15).length;
+      const cars = [...w.vehicles.map((v, k) => ({ v, q: s.poses[k], on: v.active && v.alive })), ...w.traffic.list.map((c, k) => ({ v: c.v, q: s.civPoses[k], on: c.on }))].filter((c) => c.on);
+      for (const m of g.view.crowd.men) {
+        if (m.mode === 'hilang') continue;
+        if (m.mode === 'lompat') jumps++;
+        for (const c of cars) {
+          if (Math.abs(m.x - c.q.p.x) > 6 || Math.abs(m.z - c.q.p.z) > 6) continue;
+          const d = c.q.p.clone();
+          d.x = m.x - d.x; d.y = m.y + 0.8 - d.y; d.z = m.z - d.z;
+          c.q.q.invRot(d, d);
+          if (Math.min(c.v.def.hw - Math.abs(d.x), c.v.def.hl - Math.abs(d.z)) > 0.25 && Math.abs(d.y) < c.v.def.hh + 0.7 && Math.hypot(c.v.v.x, c.v.v.z) > 3) hit++;
+        }
+      }
+    }
+    return { hit, jumps, moved, junk, gone, back: w.propAlive[stall] === 1 };
+  });
+  expect(r.gone).toBe(true);
+  expect(r.junk).toBeGreaterThan(3);
+  expect(r.moved).toBeGreaterThan(5);
+  expect(r.jumps).toBeGreaterThan(0);
+  expect(r.hit).toBe(0);
+  expect(r.back).toBe(true);
+  expect(errors).toEqual([]);
+});

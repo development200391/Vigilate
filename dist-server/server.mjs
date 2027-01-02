@@ -2,9 +2,11 @@ import { createRequire } from "node:module";
 import { exec } from "node:child_process";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
+import { gzipSync } from "node:zlib";
+import { randomUUID } from "node:crypto";
 // \0rolldown/runtime.js
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -4611,6 +4613,163 @@ var Arena = class Arena {
 				variant: rng.int(3)
 			});
 		}
+		const small = (kind, hx, hz, h, hp, at, round = false) => at.forEach(([x, z, yaw], i) => this.add(kind, x, z, {
+			hx,
+			hz,
+			h,
+			hp,
+			smash: true,
+			round,
+			yaw: yaw ?? 0,
+			variant: i
+		}));
+		small("motor", .36, .98, 1.2, 6, [
+			[
+				-46.2,
+				32.4,
+				.3
+			],
+			[
+				-44.9,
+				32.4,
+				.34
+			],
+			[
+				-43.6,
+				32.4,
+				.28
+			],
+			[
+				-33.2,
+				32.4,
+				.3
+			],
+			[
+				-31.9,
+				32.4,
+				.26
+			],
+			[
+				16.2,
+				-19.4,
+				E
+			],
+			[
+				16.2,
+				-20.7,
+				E
+			],
+			[
+				16.2,
+				-25.6,
+				E
+			],
+			[
+				16.2,
+				-26.9,
+				E
+			],
+			[
+				-16.6,
+				-11.4,
+				.4
+			],
+			[
+				-15.3,
+				-11.4,
+				.36
+			]
+		]);
+		small("pagar", 2, .14, 1.15, 4, [
+			[-79, 50.4],
+			[-74.8, 50.4],
+			[-63.4, 50.4],
+			[-57.6, 50.4],
+			[-47.6, 50.4],
+			[-41.4, 50.4],
+			[-31.6, 50.4],
+			[-25.4, 50.4],
+			[
+				16.2,
+				35.6,
+				E
+			],
+			[
+				16.2,
+				44.2,
+				E
+			],
+			[
+				16.2,
+				53.8,
+				E
+			],
+			[
+				16.2,
+				62.2,
+				E
+			],
+			[
+				16.2,
+				70.8,
+				E
+			],
+			[
+				16.2,
+				79,
+				E
+			]
+		]);
+		small("kursi", 1.15, 1.15, 1, 3, [
+			[23.4, 21.6],
+			[16.4, 21.8],
+			[38.4, 21.2],
+			[31.6, 21.4],
+			[56.5, 21.2],
+			[49.6, 21.3],
+			[-50.5, 33.6]
+		], true);
+		small("tong", .34, .34, .95, 3, [
+			[-9.4, 27],
+			[9.3, -12.6],
+			[-9.6, 41],
+			[9.5, 31],
+			[-9.4, 63],
+			[46, -10.6],
+			[-31, -10.2],
+			[-58, 9.6],
+			[30, 9.4],
+			[20.4, -32]
+		], true);
+		small("jemuran", 1.9, .3, 1.9, 4, [
+			[-69, 65.5],
+			[-43.5, 66.5],
+			[-26.5, 66],
+			[
+				28.6,
+				66.4,
+				E
+			],
+			[
+				-67.5,
+				28.6,
+				E
+			]
+		]);
+		small("umbul", .12, .12, 5.4, 3, [
+			[-8.6, 24.6],
+			[8.6, 24.6],
+			[-8.6, 33],
+			[8.6, 35.5],
+			[-8.6, 52],
+			[8.6, 52],
+			[-8.6, 69],
+			[8.6, 69],
+			[25.5, -8.9],
+			[47.5, -8.9],
+			[-35, 8.9],
+			[-49, 8.9]
+		], true);
 		for (const [x, z] of [
 			[0, 78],
 			[-88, 62],
@@ -5102,7 +5261,8 @@ var EV = {
 	end: 15,
 	scrap: 16,
 	wave: 17,
-	fling: 18
+	fling: 18,
+	civ: 19
 };
 var DIFFICULTY = [
 	{
@@ -5144,6 +5304,1000 @@ var BOSS_NAMES = [
 	"Preman Pasar",
 	"Bandar Durian"
 ];
+// src/core/vehicle.ts
+var SUSP = .15;
+var SPRING = RULES.gravity / SUSP / 4;
+var DAMPER = 2.75;
+var STEP_UP = .75;
+var Vehicle = class {
+	id;
+	def = VEHICLES[0];
+	defIdx = 0;
+	name = "";
+	isBot = true;
+	active = false;
+	/** Satu tim tidak saling melukai; di duel tiap kursi satu tim sendiri */
+	team;
+	boss = false;
+	kit = NO_KIT;
+	p = new V3();
+	v = new V3();
+	q = new Q4();
+	w = new V3();
+	hp = 100;
+	turbo = 100;
+	special = 35;
+	heat = 0;
+	overheated = false;
+	ammo = [
+		0,
+		0,
+		0
+	];
+	weapon = 0;
+	alive = true;
+	respawnT = 0;
+	shieldT = 0;
+	cdGun = 0;
+	cdFire = 0;
+	cdSpecial = 0;
+	smokeT = 0;
+	smokeTick = 0;
+	vortexT = 0;
+	slowT = 0;
+	hornT = 0;
+	flipT = 0;
+	kills = 0;
+	deaths = 0;
+	lastHitBy = -1;
+	lastHitT = 0;
+	lockId = -1;
+	grounded = 0;
+	airT = 0;
+	steer = 0;
+	throttle = 0;
+	turboOn = false;
+	slip = 0;
+	fwdSpeed = 0;
+	comp = [
+		0,
+		0,
+		0,
+		0
+	];
+	constructor(id) {
+		this.id = id;
+		this.team = id;
+	}
+	/** tuned: hasil tune() untuk upgrade atau bos; tanpa itu kendaraan standar. */
+	setDef(i, tuned, kit = NO_KIT) {
+		this.defIdx = clamp(i | 0, 0, VEHICLES.length - 1);
+		this.def = tuned ?? VEHICLES[this.defIdx];
+		this.kit = kit;
+	}
+	spawn(x, z, yaw, arena) {
+		this.p.set(x, arena.ground(x, z, 50) + this.def.ride + .4, z);
+		this.v.set(0, 0, 0);
+		this.w.set(0, 0, 0);
+		this.q.setYaw(yaw);
+		this.hp = this.def.hp;
+		this.turbo = 100;
+		this.heat = 0;
+		this.overheated = false;
+		this.ammo = WEAPONS.map((w) => w.start + this.def.ammo);
+		this.weapon = 0;
+		this.alive = true;
+		this.respawnT = 0;
+		this.shieldT = RULES.spawnShield;
+		this.cdGun = this.cdFire = this.cdSpecial = this.smokeT = this.vortexT = this.slowT = this.flipT = this.airT = 0;
+		this.lastHitBy = -1;
+		this.lockId = -1;
+	}
+	radius() {
+		return Math.max(1.3, (this.def.hw + this.def.hl) * .55);
+	}
+};
+var up = new V3();
+var fw = new V3();
+var f = new V3();
+var r = new V3();
+var n = new V3();
+var arm = new V3();
+var tq = new V3();
+var tmp$1 = new V3();
+var loc = new V3();
+var wp = new V3();
+/** Lingkaran tabrakan sepanjang bodi: jari-jari dan jarak tiap titik dari pusat. */
+function bodyCircles(d) {
+	const rad = d.hw * 1.02;
+	const span = d.hl - rad;
+	const count = Math.max(2, Math.ceil(span * 2 / (rad * 1.5)) + 1);
+	const off = [];
+	for (let i = 0; i < count; i++) off.push(-span + 2 * span * i / (count - 1));
+	return {
+		r: rad,
+		off
+	};
+}
+var circleCache = /* @__PURE__ */ new WeakMap();
+function circles(d) {
+	let c = circleCache.get(d);
+	if (!c) circleCache.set(d, c = bodyCircles(d));
+	return c;
+}
+function stepVehicle(v, cmd, arena, propAlive, dt, hooks) {
+	const d = v.def;
+	const throttle = clamp(cmd.throttle, -1, 1);
+	const hand = (cmd.btn & BTN.handbrake) !== 0;
+	v.steer = approach(v.steer, clamp(cmd.steer, -1, 1), dt * 7);
+	v.throttle = throttle;
+	v.turboOn = (cmd.btn & BTN.turbo) !== 0 && v.turbo > .5 && throttle >= 0;
+	v.turbo = clamp(v.turbo + (v.turboOn ? -RULES.turboDrain : RULES.turboRegen) * dt, 0, 100);
+	const slow = v.slowT > 0 ? .55 : 1;
+	v.q.up(up);
+	v.q.fwd(fw);
+	v.v.y -= RULES.gravity * dt;
+	tq.set(0, 0, 0);
+	n.set(0, 0, 0);
+	const wasAir = v.airT;
+	const fallSpeed = v.v.y;
+	let grounded = 0;
+	const rest = d.ride + SUSP;
+	for (let i = 0; i < 4; i++) {
+		loc.set(i & 1 ? d.wheelX : -d.wheelX, 0, i < 2 ? d.wheelF : d.wheelB);
+		v.q.rot(loc, arm);
+		wp.copy(v.p).add(arm);
+		const g = arena.ground(wp.x, wp.z, wp.y - rest + STEP_UP + Math.max(0, -v.v.y * dt * 2));
+		const c = up.y > .25 ? rest - (wp.y - g) : 0;
+		v.comp[i] = clamp(c, -.25, .45);
+		if (c <= 0) continue;
+		grounded++;
+		const gn = arena.gn;
+		n.add(gn);
+		tmp$1.cross(v.w, arm).add(v.v);
+		const vn = tmp$1.dot(gn);
+		let force = SPRING * c - DAMPER * vn;
+		if (c > .4) force += SPRING * 5 * (c - .4);
+		force = clamp(force, 0, 160);
+		v.v.addS(gn, force * dt);
+		tmp$1.cross(arm, gn);
+		tq.addS(tmp$1, force);
+		if (c > .75) v.p.y += (c - .75) * .5;
+	}
+	v.grounded = grounded;
+	if (grounded > 0) {
+		if (wasAir > .35 && hooks) hooks.land(v, -fallSpeed);
+		v.airT = 0;
+	} else v.airT += dt;
+	if (grounded >= 2) {
+		n.norm();
+		f.copy(fw).addS(n, -fw.dot(n)).norm();
+		r.cross(f, n);
+		let vf = v.v.dot(f);
+		let vs = v.v.dot(r);
+		const maxV = d.maxSpeed * (v.turboOn ? 1.42 : 1) * slow;
+		let a = 0;
+		if (v.turboOn) a = d.accel * 1.9;
+		else if (throttle > 0) a = vf < -.5 ? 32 : d.accel * throttle;
+		else if (throttle < 0) a = vf > .8 ? -32 * -throttle : d.accel * .75 * throttle;
+		const limit = a >= 0 ? maxV : maxV * .42;
+		const ratio = Math.abs(vf) / limit;
+		if (a * vf > 0) a *= ratio < 1 ? 1 - ratio * ratio * ratio : 0;
+		const before = vf;
+		vf += a * dt;
+		if (Math.abs(throttle) < .05 && !v.turboOn) vf = approach(vf, 0, 5 * dt);
+		if (ratio > 1) vf = approach(vf, Math.sign(vf) * limit, 14 * dt);
+		if (hand) vf = approach(vf, 0, 15 * dt);
+		const grip = d.grip * (hand ? .28 : 1) * (v.turboOn ? .8 : 1);
+		const vs2 = vs * Math.exp(-grip * dt);
+		const lost = Math.abs(vs) - Math.abs(vs2);
+		if (!hand && Math.abs(vf) > 4) vf += Math.sign(vf) * lost * .45;
+		v.v.addS(f, vf - before).addS(r, vs2 - vs);
+		vs = vs2;
+		v.slip = Math.abs(vs);
+		v.fwdSpeed = vf;
+		const sf = clamp(vf / 7, -1, 1) * (1 - .34 * clamp01(Math.abs(vf) / d.maxSpeed));
+		const target = -v.steer * d.turn * sf * (hand ? 1.4 : 1);
+		const wn = v.w.dot(n);
+		const nw = target + (wn - target) * Math.exp(-9 * dt);
+		v.w.addS(n, nw - wn);
+		const lat = -nw * vf;
+		tq.addS(f, clamp(-lat * .035, -1.6, 1.6) * 6);
+		tq.addS(r, clamp((vf - before) / Math.max(dt, 1e-4), -30, 30) * .16);
+	} else {
+		v.slip *= .95;
+		v.fwdSpeed = v.v.dot(fw);
+		v.w.y += (-v.steer * 1.1 - v.w.y * .6) * dt;
+		tmp$1.cross(up, tmp$1.set(0, 1, 0));
+		const k = up.y < .3 ? 26 : 7;
+		tq.addS(tmp$1, k * ((d.hh * d.hh + d.hl * d.hl) / 3));
+	}
+	v.q.invRot(tq, loc);
+	const ix = (d.hh * d.hh + d.hl * d.hl) / 3;
+	const iy = (d.hw * d.hw + d.hl * d.hl) / 3;
+	const iz = (d.hw * d.hw + d.hh * d.hh) / 3;
+	loc.set(loc.x / ix, loc.y / iy, loc.z / Math.max(iz, .35));
+	v.q.rot(loc, tmp$1);
+	v.w.addS(tmp$1, dt);
+	const ad = Math.exp(-(grounded >= 2 ? 1.6 : 1.1) * dt);
+	const wu = v.w.dot(up);
+	v.w.addS(up, -wu).mul(ad).addS(up, wu);
+	const wl = v.w.len();
+	if (wl > 9) v.w.mul(9 / wl);
+	v.p.addS(v.v, dt);
+	v.q.integrate(v.w, dt);
+	collideHull(v, arena, dt);
+	collideProps(v, arena, propAlive, hooks);
+	const lim = 107 - d.hw;
+	if (v.p.x > lim) {
+		v.p.x = lim;
+		if (v.v.x > 0) v.v.x *= -.4;
+	}
+	if (v.p.x < -lim) {
+		v.p.x = -lim;
+		if (v.v.x < 0) v.v.x *= -.4;
+	}
+	if (v.p.z > lim) {
+		v.p.z = lim;
+		if (v.v.z > 0) v.v.z *= -.4;
+	}
+	if (v.p.z < -lim) {
+		v.p.z = -lim;
+		if (v.v.z < 0) v.v.z *= -.4;
+	}
+	v.q.up(up);
+	if (up.y < .35 && v.v.len() < 6) v.flipT += dt;
+	else v.flipT = Math.max(0, v.flipT - dt * 2);
+	if (v.flipT > 1.1) {
+		v.flipT = 0;
+		v.q.setYaw(v.q.yaw());
+		v.p.y = arena.ground(v.p.x, v.p.z, v.p.y + 1) + d.ride + .8;
+		v.w.set(0, 0, 0);
+		v.v.y = 2;
+	}
+	if (!Number.isFinite(v.p.x + v.p.y + v.p.z + v.v.x + v.v.y + v.v.z + v.q.w)) v.spawn(0, 30, Math.PI, arena);
+}
+/** Sudut-sudut bodi terhadap tanah, supaya mobil terbalik tetap tergeletak wajar. */
+function collideHull(v, arena, dt) {
+	const d = v.def;
+	const iAvg = (d.hh * d.hh + d.hl * d.hl) / 3;
+	for (let i = 0; i < 8; i++) {
+		loc.set(i & 1 ? d.hw : -d.hw, i & 2 ? d.hh : -d.hh * .62, i & 4 ? d.hl : -d.hl);
+		v.q.rot(loc, arm);
+		wp.copy(v.p).add(arm);
+		const pen = arena.ground(wp.x, wp.z, wp.y + .6 + Math.max(0, -v.v.y * dt)) - wp.y;
+		if (pen <= 0) continue;
+		const gn = arena.gn;
+		v.p.addS(gn, Math.min(pen, .4) * .5);
+		tmp$1.cross(v.w, arm).add(v.v);
+		const vn = tmp$1.dot(gn);
+		if (vn >= 0) continue;
+		const rn = new V3().cross(arm, gn);
+		const j = -1.15 * vn / (1 + rn.dot(rn) / iAvg);
+		v.v.addS(gn, j);
+		v.w.addS(rn, j / iAvg);
+		v.v.mul(.985);
+		v.w.mul(.97);
+	}
+}
+function collideProps(v, arena, alive, hooks) {
+	const d = v.def;
+	const c = circles(v.def);
+	v.q.fwd(fw);
+	const foot = v.p.y - d.ride;
+	const head = v.p.y + d.hh;
+	const iy = (d.hw * d.hw + d.hl * d.hl) / 3;
+	for (const off of c.off) {
+		const cx = v.p.x + fw.x * off;
+		const cz = v.p.z + fw.z * off;
+		const cy = fw.y * off;
+		for (const i of arena.near(cx, cz)) {
+			if (!alive[i]) continue;
+			const p = arena.props[i];
+			const dx = cx - p.x;
+			const dz = cz - p.z;
+			let mx = 0;
+			let mz = 0;
+			let depth = 0;
+			if (p.round) {
+				const dist = Math.hypot(dx, dz);
+				depth = p.hx + c.r - dist;
+				if (depth <= 0) continue;
+				mx = dist > 1e-4 ? dx / dist : 1;
+				mz = dist > 1e-4 ? dz / dist : 0;
+				if (foot + cy > p.y + p.h || head + cy < p.y) continue;
+			} else {
+				const lx = dx * p.cos - dz * p.sin;
+				const lz = dx * p.sin + dz * p.cos;
+				const qx = clamp(lx, -p.hx, p.hx);
+				const qz = clamp(lz, -p.hz, p.hz);
+				const surf = p.y + p.s0 + (p.s1 - p.s0) * (qz + p.hz) / (2 * p.hz);
+				if (p.walk && surf <= foot + cy + STEP_UP) continue;
+				if (foot + cy > surf || head + cy < p.y) continue;
+				let ex = lx - qx;
+				let ez = lz - qz;
+				const dist = Math.hypot(ex, ez);
+				if (dist > c.r) continue;
+				if (dist > 1e-4) {
+					ex /= dist;
+					ez /= dist;
+					depth = c.r - dist;
+				} else {
+					const px = p.hx - Math.abs(lx);
+					const pz = p.hz - Math.abs(lz);
+					if (px < pz) {
+						ex = Math.sign(lx) || 1;
+						ez = 0;
+						depth = px + c.r;
+					} else {
+						ex = 0;
+						ez = Math.sign(lz) || 1;
+						depth = pz + c.r;
+					}
+				}
+				mx = ex * p.cos + ez * p.sin;
+				mz = -ex * p.sin + ez * p.cos;
+			}
+			const ax = fw.x * off;
+			const az = fw.z * off;
+			const pvx = v.v.x + v.w.y * az;
+			const pvz = v.v.z - v.w.y * ax;
+			const vn = pvx * mx + pvz * mz;
+			if (p.smash) {
+				const sp = Math.hypot(v.v.x, v.v.z);
+				if (sp * d.mass > 4.5 || sp > 6) {
+					if (hooks) hooks.smash(i, v, sp);
+					v.v.mul(.985);
+					continue;
+				}
+			}
+			v.p.x += mx * Math.min(depth, .8);
+			v.p.z += mz * Math.min(depth, .8);
+			if (vn >= 0) continue;
+			const rn = az * mx - ax * mz;
+			const j = -1.22 * vn / (1 + rn * rn / iy);
+			v.v.x += mx * j;
+			v.v.z += mz * j;
+			v.w.y += rn * j / iy * .7;
+			if (hooks && vn < -7) hooks.bump(v, -vn, cx - mx * c.r, v.p.y, cz - mz * c.r);
+		}
+	}
+}
+/** Tabrakan antar kendaraan. onRam(a, b, speed) dipanggil kalau keras. */
+function collideVehicles(a, b, onRam) {
+	if (Math.abs(a.p.y - b.p.y) > a.def.hh + b.def.hh + .2) return;
+	const reach = a.def.hl + b.def.hl + 1;
+	if (Math.abs(a.p.x - b.p.x) > reach || Math.abs(a.p.z - b.p.z) > reach) return;
+	const ca = circles(a.def);
+	const cb = circles(b.def);
+	a.q.fwd(fw);
+	b.q.fwd(f);
+	let best = 0;
+	let mx = 0;
+	let mz = 0;
+	let oa = 0;
+	let ob = 0;
+	for (const i of ca.off) for (const j of cb.off) {
+		const dx = a.p.x + fw.x * i - (b.p.x + f.x * j);
+		const dz = a.p.z + fw.z * i - (b.p.z + f.z * j);
+		const dist = Math.hypot(dx, dz);
+		const depth = ca.r + cb.r - dist;
+		if (depth > best) {
+			best = depth;
+			mx = dist > 1e-4 ? dx / dist : 1;
+			mz = dist > 1e-4 ? dz / dist : 0;
+			oa = i;
+			ob = j;
+		}
+	}
+	if (best <= 0) return;
+	const ma = a.def.mass;
+	const mb = b.def.mass;
+	const tot = ma + mb;
+	a.p.x += mx * best * (mb / tot);
+	a.p.z += mz * best * (mb / tot);
+	b.p.x -= mx * best * (ma / tot);
+	b.p.z -= mz * best * (ma / tot);
+	const ax = fw.x * oa, az = fw.z * oa, bx = f.x * ob, bz = f.z * ob;
+	const rvx = a.v.x + a.w.y * az - (b.v.x + b.w.y * bz);
+	const rvz = a.v.z - a.w.y * ax - (b.v.z - b.w.y * bx);
+	const vn = rvx * mx + rvz * mz;
+	if (vn >= 0) return;
+	const ia = (a.def.hw ** 2 + a.def.hl ** 2) / 3 * ma;
+	const ib = (b.def.hw ** 2 + b.def.hl ** 2) / 3 * mb;
+	const ra = az * mx - ax * mz;
+	const rb = bz * mx - bx * mz;
+	const j = -1.35 * vn / (1 / ma + 1 / mb + ra * ra / ia + rb * rb / ib);
+	a.v.x += mx * j / ma;
+	a.v.z += mz * j / ma;
+	b.v.x -= mx * j / mb;
+	b.v.z -= mz * j / mb;
+	a.w.y += ra * j / ia * .8;
+	b.w.y -= rb * j / ib * .8;
+	if (onRam && vn < -7) onRam(a, b, -vn, a.p.x + ax - mx * ca.r, (a.p.y + b.p.y) / 2, a.p.z + az - mz * ca.r);
+}
+/** Arti b di EV.civ. Saat hancur, v = jenis + 8 * (nomor pelaku + 1). */
+var CIV_EV = {
+	dead: 0,
+	hit: 1,
+	horn: 2
+};
+var KIND = {
+	mpv: 0,
+	taksi: 1,
+	motor: 2,
+	box: 3,
+	tangki: 4
+};
+var civ = (name, o) => ({
+	name,
+	driver: "",
+	blurb: "",
+	special: "tire",
+	specialName: "",
+	specialHint: "",
+	accel: 14,
+	maxSpeed: 20,
+	turn: 2,
+	grip: 6,
+	pitch: 1,
+	stats: {
+		speed: 0,
+		armor: 0,
+		power: 0
+	},
+	dmg: 1,
+	charge: 1,
+	ammo: 0,
+	scale: 1,
+	wheelX: o.hw - .12,
+	...o
+});
+/** Kendaraan warga: bukan petarung, tapi bisa ditabrak, dijarah, dan (untuk tangki) diledakkan di dekat musuh. */
+var CIVIL = [
+	civ("Mobil keluarga", {
+		mass: 1.4,
+		hp: 42,
+		hw: .88,
+		hh: .84,
+		hl: 2.15,
+		ride: .94,
+		wheelR: .34,
+		wheelF: 1.36,
+		wheelB: -1.34,
+		cruise: 9.5,
+		scrap: 1,
+		weight: .3,
+		max: 4
+	}),
+	civ("Taksi", {
+		mass: 1.3,
+		hp: 38,
+		hw: .87,
+		hh: .74,
+		hl: 2.25,
+		ride: .84,
+		wheelR: .33,
+		wheelF: 1.38,
+		wheelB: -1.36,
+		cruise: 11,
+		scrap: 1,
+		weight: .2,
+		max: 3
+	}),
+	civ("Motor", {
+		mass: .3,
+		hp: 8,
+		hw: .34,
+		hh: .55,
+		hl: .98,
+		ride: .66,
+		wheelR: .3,
+		wheelF: .64,
+		wheelB: -.6,
+		cruise: 12,
+		scrap: 1,
+		weight: .3,
+		max: 3
+	}),
+	civ("Mobil box", {
+		mass: 2.3,
+		hp: 70,
+		hw: 1,
+		hh: 1.22,
+		hl: 2.75,
+		ride: 1.28,
+		wheelR: .42,
+		wheelF: 1.85,
+		wheelB: -1.6,
+		cruise: 8.5,
+		scrap: 5,
+		weight: .12,
+		max: 2
+	}),
+	civ("Truk tangki", {
+		mass: 3,
+		hp: 62,
+		hw: 1.1,
+		hh: 1.3,
+		hl: 3.35,
+		ride: 1.38,
+		wheelR: .48,
+		wheelF: 2.3,
+		wheelB: -1.9,
+		cruise: 7.5,
+		scrap: 2,
+		weight: .08,
+		max: 1
+	})
+];
+var NODES = [
+	[0, 0],
+	[0, 88.5],
+	[88.5, 0],
+	[0, -88.5],
+	[-88.5, 0],
+	[88.5, 88.5],
+	[88.5, -88.5],
+	[-88.5, -88.5],
+	[-88.5, 88.5]
+];
+var LINKS = [
+	[
+		1,
+		2,
+		3,
+		4
+	],
+	[
+		0,
+		5,
+		8
+	],
+	[
+		0,
+		5,
+		6
+	],
+	[
+		0,
+		6,
+		7
+	],
+	[
+		0,
+		7,
+		8
+	],
+	[1, 2],
+	[2, 3],
+	[3, 4],
+	[4, 1]
+];
+var RING = 12;
+var TURN = 6;
+var dirOf = (a, b) => {
+	const dx = NODES[b][0] - NODES[a][0], dz = NODES[b][1] - NODES[a][1], l = Math.hypot(dx, dz);
+	return {
+		x: dx / l,
+		z: dz / l
+	};
+};
+/** Lajur kiri: geser dari garis tengah. Jalan utama lebih lebar daripada jalan lingkar. */
+var laneOf = (a, b) => a === 0 || b === 0 ? 2.7 : 2.2;
+function lanePoint(a, b, end) {
+	const d = dirOf(a, b), o = laneOf(a, b), n = end ? b : a;
+	const r = (n === 0 ? Math.sqrt(144 - o * o) : TURN) * (end ? -1 : 1);
+	return {
+		x: NODES[n][0] + d.x * r + d.z * o,
+		z: NODES[n][1] + d.z * r - d.x * o
+	};
+}
+/** Titik-titik dari awal ruas a-b sampai tepat sebelum awal ruas b-c. */
+function leg(a, b, c) {
+	const p0 = lanePoint(a, b, false), p1 = lanePoint(a, b, true), out = [p0, p1];
+	if (b === 0) {
+		const ea = Math.atan2(NODES[a][0], NODES[a][1]), ec = Math.atan2(NODES[c][0], NODES[c][1]), k = Math.asin(laneOf(a, 0) / RING);
+		const from = ea - k;
+		let turn = from - (ec + k);
+		while (turn <= 0) turn += Math.PI * 2;
+		const n = Math.max(2, Math.round(turn / .24));
+		for (let i = 1; i < n; i++) {
+			const t = from - turn * i / n;
+			out.push({
+				x: Math.sin(t) * RING,
+				z: Math.cos(t) * RING
+			});
+		}
+		return out;
+	}
+	const d1 = dirOf(a, b), d2 = dirOf(b, c), o1 = laneOf(a, b), o2 = laneOf(b, c), p2 = lanePoint(b, c, false);
+	const q = d1.x * d2.x + d1.z * d2.z > .5 ? {
+		x: (p1.x + p2.x) / 2,
+		z: (p1.z + p2.z) / 2
+	} : {
+		x: NODES[b][0] + d1.z * o1 + d2.z * o2,
+		z: NODES[b][1] - d1.x * o1 - d2.x * o2
+	};
+	for (let i = 1; i < 6; i++) {
+		const t = i / 6, u = 1 - t;
+		out.push({
+			x: u * u * p1.x + 2 * u * t * q.x + t * t * p2.x,
+			z: u * u * p1.z + 2 * u * t * q.z + t * t * p2.z
+		});
+	}
+	return out;
+}
+var Civ = class {
+	id;
+	v;
+	kind = 0;
+	mode = 0;
+	/** ganti tiap muncul, supaya tampilan tahu ini kendaraan baru */
+	life = 0;
+	goneT = 0;
+	pts = [];
+	/** jarak yang sudah ditempuh di ruas pertama pts */
+	at = 0;
+	a = 0;
+	b = 0;
+	c = 0;
+	yaw = 0;
+	speed = 0;
+	/** geseran dari jalur: menyalip ke kanan, atau sisa jarak setelah oleng */
+	side = 0;
+	sideT = 0;
+	off = {
+		x: 0,
+		z: 0
+	};
+	blockT = 0;
+	fearT = 0;
+	looseT = 0;
+	hornT = 0;
+	hitBy = -1;
+	constructor(id) {
+		this.id = id;
+		this.v = new Vehicle(100 + id);
+		this.v.team = -9;
+	}
+	get on() {
+		return this.mode !== 0;
+	}
+};
+var pos = {
+	x: 0,
+	z: 0,
+	dx: 0,
+	dz: 1
+};
+var fwd$1 = new V3(), from$1 = new V3(), tmp = new V3();
+var BRAKE = {
+	...emptyCmd(),
+	btn: BTN.handbrake
+};
+var IDLE = emptyCmd();
+/** Lalu lintas warga. Di jalurnya gerak ikut rel (murah); begitu ditabrak pindah ke fisika penuh, lalu kembali ke jalur. */
+var Traffic = class {
+	w;
+	list = Array.from({ length: 10 }, (_, i) => new Civ(i));
+	/** Ruas yang ditutup, misalnya jalan tempat panggung menu berdiri */
+	closed = null;
+	life = 0;
+	constructor(w) {
+		this.w = w;
+	}
+	reset() {
+		for (const c of this.list) {
+			c.mode = 0;
+			c.goneT = 0;
+		}
+		for (const c of this.list) this.spawn(c, 20);
+	}
+	links(n) {
+		const k = this.closed;
+		return LINKS[n].filter((m) => !k || !(n === k[0] && m === k[1] || n === k[1] && m === k[0]));
+	}
+	next(a, b) {
+		const o = this.links(b).filter((n) => n !== a);
+		if (!o.length) return a;
+		return o.includes(0) && this.w.rng.next() < .6 ? 0 : this.w.rng.pick(o);
+	}
+	pickKind() {
+		const r = this.w.rng, room = CIVIL.map((d, i) => this.list.filter((c) => c.on && c.kind === i).length < d.max ? d.weight : 0);
+		let t = r.next() * room.reduce((a, b) => a + b, 0);
+		for (let i = 0; i < room.length; i++) {
+			t -= room[i];
+			if (t <= 0) return i;
+		}
+		return 0;
+	}
+	/** Munculkan di tengah ruas acak yang jauh dari para petarung, supaya tidak tiba-tiba ada di depan mata. */
+	spawn(c, clear) {
+		const r = this.w.rng;
+		for (let k = 0; k < 8; k++) {
+			const a = r.next() < .45 ? 0 : r.int(NODES.length), o = this.links(a);
+			if (!o.length) continue;
+			const b = r.pick(o), p0 = lanePoint(a, b, false), p1 = lanePoint(a, b, true), t = r.range(.1, .85), x = p0.x + (p1.x - p0.x) * t, z = p0.z + (p1.z - p0.z) * t;
+			if (this.w.vehicles.some((v) => v.active && v.alive && Math.hypot(v.p.x - x, v.p.z - z) < clear)) continue;
+			if (this.list.some((q) => q !== c && q.on && Math.hypot(q.v.p.x - x, q.v.p.z - z) < 11)) continue;
+			c.kind = this.pickKind();
+			const d = CIVIL[c.kind], v = c.v;
+			c.mode = 1;
+			c.life = this.life = this.life % 250 + 1;
+			c.a = a;
+			c.b = b;
+			c.c = this.next(a, b);
+			c.pts = leg(a, b, c.c);
+			c.at = Math.hypot(x - p0.x, z - p0.z);
+			c.yaw = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+			c.speed = d.cruise;
+			c.side = c.sideT = c.blockT = c.fearT = c.looseT = c.hornT = 0;
+			c.off = {
+				x: 0,
+				z: 0
+			};
+			c.hitBy = -1;
+			v.def = d;
+			v.defIdx = 0;
+			v.hp = d.hp;
+			v.active = v.alive = true;
+			v.flipT = 0;
+			v.slowT = 0;
+			v.grounded = 4;
+			this.place(c, 0);
+			return true;
+		}
+		return false;
+	}
+	/** Titik di jalur sejauh d meter di depan posisi sekarang. */
+	ahead(c, d) {
+		let s = c.at + d;
+		for (let i = 0; i < c.pts.length - 1; i++) {
+			const p = c.pts[i], q = c.pts[i + 1], l = Math.hypot(q.x - p.x, q.z - p.z) || .001;
+			if (s <= l || i === c.pts.length - 2) {
+				const t = s / l;
+				pos.x = p.x + (q.x - p.x) * t;
+				pos.z = p.z + (q.z - p.z) * t;
+				pos.dx = (q.x - p.x) / l;
+				pos.dz = (q.z - p.z) / l;
+				return pos;
+			}
+			s -= l;
+		}
+		return pos;
+	}
+	/** Tempatkan di jalur, menempel ke permukaan jalan dan ikut miring di jembatan. */
+	place(c, dt) {
+		const v = c.v, d = v.def, arena = this.w.arena, p = this.ahead(c, 0);
+		const x = p.x - p.dz * c.side + c.off.x, z = p.z + p.dx * c.side + c.off.z;
+		const sx = Math.sin(c.yaw), sz = Math.cos(c.yaw), top = (v.p.y || 4) + 1.2, yf = arena.ground(x + sx * d.wheelF, z + sz * d.wheelF, top), yb = arena.ground(x + sx * d.wheelB, z + sz * d.wheelB, top);
+		const pitch = -Math.atan2(yf - yb, d.wheelF - d.wheelB), y = (yf + yb) / 2 + d.ride;
+		if (dt > 0) v.v.set((x - v.p.x) / dt, clamp((y - v.p.y) / dt, -4, 4), (z - v.p.z) / dt);
+		else v.v.set(0, 0, 0);
+		v.p.set(x, dt > 0 ? v.p.y + clamp(y - v.p.y, -6 * dt, 6 * dt) : y, z);
+		const cy = Math.cos(c.yaw / 2), sy = Math.sin(c.yaw / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2);
+		v.q.set(cy * sp, sy * cp, -sy * sp, cy * cp);
+		v.w.set(0, 0, 0);
+		v.fwdSpeed = Math.hypot(v.v.x, v.v.z);
+	}
+	step(dt) {
+		for (const c of this.list) if (c.mode === 0) {
+			c.goneT -= dt;
+			if (c.goneT <= 0 && !this.spawn(c, 42)) c.goneT = 1;
+		} else if (c.mode === 1) this.drive(c, dt);
+		else this.slide(c, dt);
+		for (const c of this.list) {
+			if (!c.on) continue;
+			for (const v of this.w.vehicles) if (v.active && v.alive) this.touch(v, c);
+			if (c.mode === 2) {
+				for (const o of this.list) if (o !== c && o.on && (o.mode === 1 || o.id > c.id)) this.touch(c.v, o);
+			}
+		}
+	}
+	drive(c, dt) {
+		const v = c.v, d = CIVIL[c.kind], w = this.w;
+		c.fearT = Math.max(0, c.fearT - dt);
+		c.hornT = Math.max(0, c.hornT - dt);
+		let p = this.ahead(c, 3.5 + c.speed * .25);
+		const hx = p.x - (v.p.x - c.off.x) - 0, hz = p.z - (v.p.z - c.off.z), want0 = Math.atan2(hx, hz);
+		p = this.ahead(c, 7 + c.speed * .5);
+		const bend = Math.abs(wrapPi(Math.atan2(p.dx, p.dz) - c.yaw));
+		let want = d.cruise * (c.fearT > 0 ? 1.55 : 1) * (1 - .45 * clamp01(bend / 1.1));
+		const sx = Math.sin(c.yaw), sz = Math.cos(c.yaw);
+		let blocked = false;
+		const look = (o) => {
+			const dx = o.p.x - v.p.x, dz = o.p.z - v.p.z, al = dx * sx + dz * sz;
+			if (al < .5 || al > 24 || Math.abs(o.p.y - v.p.y) > 3) return;
+			const lat = Math.abs(dx * sz - dz * sx), yaw = o.q.yaw(), cs = Math.abs(Math.cos(yaw - c.yaw)), sn = Math.abs(Math.sin(yaw - c.yaw));
+			if (lat > d.hw + o.def.hw * cs + o.def.hl * sn + .35) return;
+			const gap = al - d.hl - (o.def.hl * cs + o.def.hw * sn), flow = Math.max(0, o.v.x * sx + o.v.z * sz);
+			const lim = Math.max(0, (gap - 1.4) * 1.3) + flow * .8;
+			if (lim < want) {
+				want = lim;
+				if (lim < 2.5) blocked = true;
+			}
+		};
+		for (const o of w.vehicles) if (o.active && o.alive) look(o);
+		for (const o of this.list) if (o !== c && o.on && !(c.blockT > 4 && o.mode === 1)) look(o.v);
+		c.blockT = blocked ? c.blockT + dt : Math.max(0, c.blockT - dt * 2);
+		if (blocked && c.blockT > 1 && c.hornT <= 0) {
+			c.hornT = w.rng.range(2.2, 4.5);
+			w.emit(EV.civ, c.id, CIV_EV.horn, c.kind, v.p);
+		}
+		if (c.blockT > 2.2 && c.sideT <= 0) c.sideT = 3.6;
+		c.sideT = Math.max(0, c.sideT - dt);
+		const side = c.sideT > 0 ? 3.1 : 0;
+		c.side += clamp(side - c.side, -2.6 * dt, 2.6 * dt);
+		if (c.sideT > 0 && want < 4) want = Math.max(want, c.blockT > 3 ? 3.2 : want);
+		c.speed += clamp(want - c.speed, -17 * dt, 6 * dt);
+		c.at += c.speed * dt;
+		while (c.pts.length > 2) {
+			const l = Math.hypot(c.pts[1].x - c.pts[0].x, c.pts[1].z - c.pts[0].z);
+			if (c.at < l) break;
+			c.at -= l;
+			c.pts.shift();
+			if (c.pts.length < 9) this.extend(c);
+		}
+		if (c.pts.length < 9) this.extend(c);
+		const ol = Math.hypot(c.off.x, c.off.z);
+		if (ol > .001) {
+			const k = Math.max(0, ol - Math.max(1.2, c.speed * .45) * dt) / ol;
+			c.off.x *= k;
+			c.off.z *= k;
+		}
+		const turn = clamp(wrapPi(want0 - c.yaw), -1, 1) * Math.min(1, 7 * dt);
+		c.yaw = wrapPi(c.yaw + clamp(turn, -2.8 * dt, 2.8 * dt));
+		v.steer = clamp(-wrapPi(want0 - c.yaw) * 1.6, -1, 1);
+		v.throttle = want < c.speed - .5 ? -1 : .5;
+		this.place(c, dt);
+	}
+	extend(c) {
+		const a = c.b, b = c.c;
+		c.a = a;
+		c.b = b;
+		c.c = this.next(a, b);
+		c.pts.push(...leg(a, b, c.c));
+	}
+	hooks = {
+		smash: (i, _v, speed) => this.w.breakProp(i, -1, speed),
+		bump: (v, speed, x, y, z) => {
+			this.w.emit(EV.clang, 255, 255, speed, tmp.set(x, y, z));
+			this.hurt(this.list[v.id - 100], speed * .5, -1, tmp);
+		},
+		land: () => void 0
+	};
+	/** Oleng: fisika penuh tanpa pengemudi sampai berhenti, lalu kembali ke jalur kalau masih layak jalan. */
+	slide(c, dt) {
+		const v = c.v;
+		c.looseT += dt;
+		stepVehicle(v, c.looseT < 1.3 ? BRAKE : IDLE, this.w.arena, this.w.propAlive, dt, this.hooks);
+		if (c.mode !== 2) return;
+		v.v.x *= Math.exp(-.9 * dt);
+		v.v.z *= Math.exp(-.9 * dt);
+		if (c.looseT < 1.1 || Math.hypot(v.v.x, v.v.z) > 2.2) {
+			if (c.looseT > 9) this.gone(c);
+			return;
+		}
+		v.q.up(tmp);
+		if (tmp.y < .8) {
+			if (c.looseT > 9) this.gone(c);
+			return;
+		}
+		let best = 1e9, bi = 0, bt = 0;
+		for (let i = 0; i < c.pts.length - 1; i++) {
+			const p = c.pts[i], q = c.pts[i + 1], dx = q.x - p.x, dz = q.z - p.z, l2 = dx * dx + dz * dz || 1, t = clamp01(((v.p.x - p.x) * dx + (v.p.z - p.z) * dz) / l2);
+			const dd = Math.hypot(p.x + dx * t - v.p.x, p.z + dz * t - v.p.z);
+			if (dd < best) {
+				best = dd;
+				bi = i;
+				bt = t * Math.sqrt(l2);
+			}
+		}
+		if (best > 15 || this.w.arena.zone(v.p.x, v.p.z) === "river") {
+			this.gone(c);
+			return;
+		}
+		c.pts.splice(0, bi);
+		c.at = bt;
+		c.side = c.sideT = c.blockT = 0;
+		c.off = {
+			x: 0,
+			z: 0
+		};
+		const p = this.ahead(c, 0);
+		c.off = {
+			x: v.p.x - p.x,
+			z: v.p.z - p.z
+		};
+		c.yaw = v.q.yaw();
+		c.speed = 1;
+		c.fearT = 6;
+		c.mode = 1;
+	}
+	/** Mogok di tempat yang tidak bisa dilewati: dijemput derek saat tidak ada yang dekat, kalau ada tunggu dulu. */
+	gone(c) {
+		if (this.w.vehicles.some((v) => v.active && v.alive && !v.isBot && v.p.dist(c.v.p) < 40) && c.looseT < 25) return;
+		c.mode = 0;
+		c.goneT = this.w.rng.range(3, 7);
+	}
+	loosen(c) {
+		if (c.mode !== 1) {
+			c.looseT = Math.min(c.looseT, .4);
+			return;
+		}
+		c.mode = 2;
+		c.looseT = 0;
+	}
+	touch(a, c) {
+		const b = c.v, r = a.def.hl + b.def.hl + 1;
+		if (Math.abs(a.p.x - b.p.x) > r || Math.abs(a.p.z - b.p.z) > r) return;
+		const x = b.v.x, z = b.v.z, ax = b.p.x, az = b.p.z, fighter = a.id < 100;
+		let hit = 0;
+		collideVehicles(a, b, (_a, _b, speed, px, py, pz) => {
+			hit = speed;
+			from$1.set(px, py, pz);
+		});
+		const dv = Math.hypot(b.v.x - x, b.v.z - z);
+		if (dv < .4 && hit === 0) {
+			if (c.mode === 1) {
+				c.off.x += b.p.x - ax;
+				c.off.z += b.p.z - az;
+			}
+			return;
+		}
+		if (c.kind === KIND.motor && dv > 1.2) {
+			this.hurt(c, 99, fighter ? a.id : -1, a.p);
+			return;
+		}
+		this.loosen(c);
+		if (!hit) return;
+		this.w.emit(EV.clang, fighter ? a.id : 255, 255, hit, from$1);
+		const m = Math.sqrt(a.def.mass / b.def.mass);
+		this.hurt(c, (hit - 5) * 2 * clamp(m, .6, 1.7), fighter ? a.id : c.hitBy, from$1);
+		if (fighter && hit > 11) this.w.damage(a, (hit - 10) * .28 * Math.min(1.2, 1 / m), -1, from$1, CAUSE.crash);
+	}
+	/** Dorong semua warga di sekitar titik; dipakai ledakan dan jurus. */
+	shove(at, radius, push, lift) {
+		for (const c of this.list) {
+			if (!c.on) continue;
+			const v = c.v, dist = Math.max(0, v.p.dist(at) - v.def.hw);
+			if (dist > radius) continue;
+			fwd$1.copy(v.p).sub(at);
+			fwd$1.y = 0;
+			fwd$1.norm();
+			const k = (1 - dist / radius * .7) / Math.sqrt(v.def.mass);
+			this.loosen(c);
+			v.v.addS(fwd$1, push * k);
+			v.v.y += lift * k;
+			v.w.x += fwd$1.z * lift * k * .3;
+			v.w.z -= fwd$1.x * lift * k * .3;
+			v.w.y += this.w.rng.range(-1, 1) * push * k * .12;
+		}
+	}
+	blast(at, radius, dmg, push, owner) {
+		const near = this.list.filter((c) => c.on && c.v.p.dist(at) - c.v.def.hl * .6 < radius + .6);
+		this.shove(at, radius + 1, push * .9, push * .5);
+		for (const c of near) {
+			const k = 1 - clamp01((c.v.p.dist(at) - c.v.def.hl * .6) / (radius + .6)) * .7;
+			this.hurt(c, dmg * k * 1.25, owner, at);
+		}
+	}
+	hurt(c, dmg, by, at) {
+		if (!c.on || dmg <= 0) return;
+		const v = c.v;
+		v.hp -= dmg;
+		c.fearT = 5;
+		if (by >= 0) c.hitBy = by;
+		if (v.hp > 0) {
+			this.w.emit(EV.civ, c.id, CIV_EV.hit, Math.min(60, dmg), v.p, at);
+			return;
+		}
+		c.mode = 0;
+		c.goneT = this.w.rng.range(8, 15);
+		this.w.civDown(c, c.hitBy);
+	}
+};
 var Writer = class {
 	b = /* @__PURE__ */ new DataView(/* @__PURE__ */ new ArrayBuffer(8192));
 	o = 0;
@@ -5305,7 +6459,24 @@ function encodeSnapshot(w, events) {
 		b.i16(p.v.y * 200);
 		b.i16(p.v.z * 200);
 	}
-	b.u8(w.propAlive.length);
+	const civ = w.traffic.list.filter((c) => c.on);
+	b.u8(civ.length);
+	for (const c of civ) {
+		const v = c.v;
+		b.u8(c.id | c.kind << 4);
+		b.u8(c.life);
+		b.i16(v.p.x * 100);
+		b.i16(v.p.y * 100);
+		b.i16(v.p.z * 100);
+		b.i16(v.q.x * 32767);
+		b.i16(v.q.y * 32767);
+		b.i16(v.q.z * 32767);
+		b.i16(v.q.w * 32767);
+		b.i8(clamp(Math.round(v.v.x * 3), -127, 127));
+		b.i8(clamp(Math.round(v.v.z * 3), -127, 127));
+		b.i8(packAxis(v.steer));
+	}
+	b.u16(w.propAlive.length);
 	for (let i = 0; i < w.propAlive.length; i += 8) {
 		let m = 0;
 		for (let k = 0; k < 8; k++) if (w.propAlive[i + k]) m |= 1 << k;
@@ -5506,6 +6677,11 @@ function pickHeading(w, v, yaw, goalYaw, speed, goalDist) {
 			const along = dx * sx + dz * sz;
 			if (along > 0 && along < reach + 4 && Math.abs(dx * sz - dz * sx) < half + 1) s += 1.4;
 		}
+		for (const c of w.traffic.list) {
+			if (!c.on) continue;
+			const t = Math.min(.7, reach / Math.max(8, speed) * .5), dx = c.v.p.x + c.v.v.x * t - v.p.x, dz = c.v.p.z + c.v.v.z * t - v.p.z, along = dx * sx + dz * sz;
+			if (along > 0 && along < reach + c.v.def.hl && Math.abs(dx * sz - dz * sx) < half + c.v.def.hw + .5) s += c.kind === 2 ? .5 : 1.5;
+		}
 		if (s < score) {
 			score = s;
 			best = h;
@@ -5554,418 +6730,6 @@ function shoot(w, v, b, cmd, diff, dt, yaw) {
 		const k = v.def.special;
 		if (k === "telolet" ? near < 15 : k === "tire" ? ahead < 60 : k === "durian" ? ahead < 50 && ahead > 8 : k === "barrels" ? behind < 25 : k === "vortex" ? near < 13 : k === "rooster" ? near < 55 : behind < 18 || near < 8) cmd.btn |= BTN.special;
 	}
-}
-// src/core/vehicle.ts
-var SUSP = .15;
-var SPRING = RULES.gravity / SUSP / 4;
-var DAMPER = 2.75;
-var STEP_UP = .75;
-var Vehicle = class {
-	id;
-	def = VEHICLES[0];
-	defIdx = 0;
-	name = "";
-	isBot = true;
-	active = false;
-	/** Satu tim tidak saling melukai; di duel tiap kursi satu tim sendiri */
-	team;
-	boss = false;
-	kit = NO_KIT;
-	p = new V3();
-	v = new V3();
-	q = new Q4();
-	w = new V3();
-	hp = 100;
-	turbo = 100;
-	special = 35;
-	heat = 0;
-	overheated = false;
-	ammo = [
-		0,
-		0,
-		0
-	];
-	weapon = 0;
-	alive = true;
-	respawnT = 0;
-	shieldT = 0;
-	cdGun = 0;
-	cdFire = 0;
-	cdSpecial = 0;
-	smokeT = 0;
-	smokeTick = 0;
-	vortexT = 0;
-	slowT = 0;
-	hornT = 0;
-	flipT = 0;
-	kills = 0;
-	deaths = 0;
-	lastHitBy = -1;
-	lastHitT = 0;
-	lockId = -1;
-	grounded = 0;
-	airT = 0;
-	steer = 0;
-	throttle = 0;
-	turboOn = false;
-	slip = 0;
-	fwdSpeed = 0;
-	comp = [
-		0,
-		0,
-		0,
-		0
-	];
-	constructor(id) {
-		this.id = id;
-		this.team = id;
-	}
-	/** tuned: hasil tune() untuk upgrade atau bos; tanpa itu kendaraan standar. */
-	setDef(i, tuned, kit = NO_KIT) {
-		this.defIdx = clamp(i | 0, 0, VEHICLES.length - 1);
-		this.def = tuned ?? VEHICLES[this.defIdx];
-		this.kit = kit;
-	}
-	spawn(x, z, yaw, arena) {
-		this.p.set(x, arena.ground(x, z, 50) + this.def.ride + .4, z);
-		this.v.set(0, 0, 0);
-		this.w.set(0, 0, 0);
-		this.q.setYaw(yaw);
-		this.hp = this.def.hp;
-		this.turbo = 100;
-		this.heat = 0;
-		this.overheated = false;
-		this.ammo = WEAPONS.map((w) => w.start + this.def.ammo);
-		this.weapon = 0;
-		this.alive = true;
-		this.respawnT = 0;
-		this.shieldT = RULES.spawnShield;
-		this.cdGun = this.cdFire = this.cdSpecial = this.smokeT = this.vortexT = this.slowT = this.flipT = this.airT = 0;
-		this.lastHitBy = -1;
-		this.lockId = -1;
-	}
-	radius() {
-		return Math.max(1.3, (this.def.hw + this.def.hl) * .55);
-	}
-};
-var up = new V3();
-var fw = new V3();
-var f = new V3();
-var r = new V3();
-var n = new V3();
-var arm = new V3();
-var tq = new V3();
-var tmp = new V3();
-var loc = new V3();
-var wp = new V3();
-/** Lingkaran tabrakan sepanjang bodi: jari-jari dan jarak tiap titik dari pusat. */
-function bodyCircles(d) {
-	const rad = d.hw * 1.02;
-	const span = d.hl - rad;
-	const count = Math.max(2, Math.ceil(span * 2 / (rad * 1.5)) + 1);
-	const off = [];
-	for (let i = 0; i < count; i++) off.push(-span + 2 * span * i / (count - 1));
-	return {
-		r: rad,
-		off
-	};
-}
-var circleCache = /* @__PURE__ */ new WeakMap();
-function circles(d) {
-	let c = circleCache.get(d);
-	if (!c) circleCache.set(d, c = bodyCircles(d));
-	return c;
-}
-function stepVehicle(v, cmd, arena, propAlive, dt, hooks) {
-	const d = v.def;
-	const throttle = clamp(cmd.throttle, -1, 1);
-	const hand = (cmd.btn & BTN.handbrake) !== 0;
-	v.steer = approach(v.steer, clamp(cmd.steer, -1, 1), dt * 7);
-	v.throttle = throttle;
-	v.turboOn = (cmd.btn & BTN.turbo) !== 0 && v.turbo > .5 && throttle >= 0;
-	v.turbo = clamp(v.turbo + (v.turboOn ? -RULES.turboDrain : RULES.turboRegen) * dt, 0, 100);
-	const slow = v.slowT > 0 ? .55 : 1;
-	v.q.up(up);
-	v.q.fwd(fw);
-	v.v.y -= RULES.gravity * dt;
-	tq.set(0, 0, 0);
-	n.set(0, 0, 0);
-	const wasAir = v.airT;
-	const fallSpeed = v.v.y;
-	let grounded = 0;
-	const rest = d.ride + SUSP;
-	for (let i = 0; i < 4; i++) {
-		loc.set(i & 1 ? d.wheelX : -d.wheelX, 0, i < 2 ? d.wheelF : d.wheelB);
-		v.q.rot(loc, arm);
-		wp.copy(v.p).add(arm);
-		const g = arena.ground(wp.x, wp.z, wp.y - rest + STEP_UP + Math.max(0, -v.v.y * dt * 2));
-		const c = up.y > .25 ? rest - (wp.y - g) : 0;
-		v.comp[i] = clamp(c, -.25, .45);
-		if (c <= 0) continue;
-		grounded++;
-		const gn = arena.gn;
-		n.add(gn);
-		tmp.cross(v.w, arm).add(v.v);
-		const vn = tmp.dot(gn);
-		let force = SPRING * c - DAMPER * vn;
-		if (c > .4) force += SPRING * 5 * (c - .4);
-		force = clamp(force, 0, 160);
-		v.v.addS(gn, force * dt);
-		tmp.cross(arm, gn);
-		tq.addS(tmp, force);
-		if (c > .75) v.p.y += (c - .75) * .5;
-	}
-	v.grounded = grounded;
-	if (grounded > 0) {
-		if (wasAir > .35 && hooks) hooks.land(v, -fallSpeed);
-		v.airT = 0;
-	} else v.airT += dt;
-	if (grounded >= 2) {
-		n.norm();
-		f.copy(fw).addS(n, -fw.dot(n)).norm();
-		r.cross(f, n);
-		let vf = v.v.dot(f);
-		let vs = v.v.dot(r);
-		const maxV = d.maxSpeed * (v.turboOn ? 1.42 : 1) * slow;
-		let a = 0;
-		if (v.turboOn) a = d.accel * 1.9;
-		else if (throttle > 0) a = vf < -.5 ? 32 : d.accel * throttle;
-		else if (throttle < 0) a = vf > .8 ? -32 * -throttle : d.accel * .75 * throttle;
-		const limit = a >= 0 ? maxV : maxV * .42;
-		const ratio = Math.abs(vf) / limit;
-		if (a * vf > 0) a *= ratio < 1 ? 1 - ratio * ratio * ratio : 0;
-		const before = vf;
-		vf += a * dt;
-		if (Math.abs(throttle) < .05 && !v.turboOn) vf = approach(vf, 0, 5 * dt);
-		if (ratio > 1) vf = approach(vf, Math.sign(vf) * limit, 14 * dt);
-		if (hand) vf = approach(vf, 0, 15 * dt);
-		const grip = d.grip * (hand ? .28 : 1) * (v.turboOn ? .8 : 1);
-		const vs2 = vs * Math.exp(-grip * dt);
-		const lost = Math.abs(vs) - Math.abs(vs2);
-		if (!hand && Math.abs(vf) > 4) vf += Math.sign(vf) * lost * .45;
-		v.v.addS(f, vf - before).addS(r, vs2 - vs);
-		vs = vs2;
-		v.slip = Math.abs(vs);
-		v.fwdSpeed = vf;
-		const sf = clamp(vf / 7, -1, 1) * (1 - .34 * clamp01(Math.abs(vf) / d.maxSpeed));
-		const target = -v.steer * d.turn * sf * (hand ? 1.4 : 1);
-		const wn = v.w.dot(n);
-		const nw = target + (wn - target) * Math.exp(-9 * dt);
-		v.w.addS(n, nw - wn);
-		const lat = -nw * vf;
-		tq.addS(f, clamp(-lat * .035, -1.6, 1.6) * 6);
-		tq.addS(r, clamp((vf - before) / Math.max(dt, 1e-4), -30, 30) * .16);
-	} else {
-		v.slip *= .95;
-		v.fwdSpeed = v.v.dot(fw);
-		v.w.y += (-v.steer * 1.1 - v.w.y * .6) * dt;
-		tmp.cross(up, tmp.set(0, 1, 0));
-		const k = up.y < .3 ? 26 : 7;
-		tq.addS(tmp, k * ((d.hh * d.hh + d.hl * d.hl) / 3));
-	}
-	v.q.invRot(tq, loc);
-	const ix = (d.hh * d.hh + d.hl * d.hl) / 3;
-	const iy = (d.hw * d.hw + d.hl * d.hl) / 3;
-	const iz = (d.hw * d.hw + d.hh * d.hh) / 3;
-	loc.set(loc.x / ix, loc.y / iy, loc.z / Math.max(iz, .35));
-	v.q.rot(loc, tmp);
-	v.w.addS(tmp, dt);
-	const ad = Math.exp(-(grounded >= 2 ? 1.6 : 1.1) * dt);
-	const wu = v.w.dot(up);
-	v.w.addS(up, -wu).mul(ad).addS(up, wu);
-	const wl = v.w.len();
-	if (wl > 9) v.w.mul(9 / wl);
-	v.p.addS(v.v, dt);
-	v.q.integrate(v.w, dt);
-	collideHull(v, arena, dt);
-	collideProps(v, arena, propAlive, hooks);
-	const lim = 107 - d.hw;
-	if (v.p.x > lim) {
-		v.p.x = lim;
-		if (v.v.x > 0) v.v.x *= -.4;
-	}
-	if (v.p.x < -lim) {
-		v.p.x = -lim;
-		if (v.v.x < 0) v.v.x *= -.4;
-	}
-	if (v.p.z > lim) {
-		v.p.z = lim;
-		if (v.v.z > 0) v.v.z *= -.4;
-	}
-	if (v.p.z < -lim) {
-		v.p.z = -lim;
-		if (v.v.z < 0) v.v.z *= -.4;
-	}
-	v.q.up(up);
-	if (up.y < .35 && v.v.len() < 6) v.flipT += dt;
-	else v.flipT = Math.max(0, v.flipT - dt * 2);
-	if (v.flipT > 1.1) {
-		v.flipT = 0;
-		v.q.setYaw(v.q.yaw());
-		v.p.y = arena.ground(v.p.x, v.p.z, v.p.y + 1) + d.ride + .8;
-		v.w.set(0, 0, 0);
-		v.v.y = 2;
-	}
-	if (!Number.isFinite(v.p.x + v.p.y + v.p.z + v.v.x + v.v.y + v.v.z + v.q.w)) v.spawn(0, 30, Math.PI, arena);
-}
-/** Sudut-sudut bodi terhadap tanah, supaya mobil terbalik tetap tergeletak wajar. */
-function collideHull(v, arena, dt) {
-	const d = v.def;
-	const iAvg = (d.hh * d.hh + d.hl * d.hl) / 3;
-	for (let i = 0; i < 8; i++) {
-		loc.set(i & 1 ? d.hw : -d.hw, i & 2 ? d.hh : -d.hh * .62, i & 4 ? d.hl : -d.hl);
-		v.q.rot(loc, arm);
-		wp.copy(v.p).add(arm);
-		const pen = arena.ground(wp.x, wp.z, wp.y + .6 + Math.max(0, -v.v.y * dt)) - wp.y;
-		if (pen <= 0) continue;
-		const gn = arena.gn;
-		v.p.addS(gn, Math.min(pen, .4) * .5);
-		tmp.cross(v.w, arm).add(v.v);
-		const vn = tmp.dot(gn);
-		if (vn >= 0) continue;
-		const rn = new V3().cross(arm, gn);
-		const j = -1.15 * vn / (1 + rn.dot(rn) / iAvg);
-		v.v.addS(gn, j);
-		v.w.addS(rn, j / iAvg);
-		v.v.mul(.985);
-		v.w.mul(.97);
-	}
-}
-function collideProps(v, arena, alive, hooks) {
-	const d = v.def;
-	const c = circles(v.def);
-	v.q.fwd(fw);
-	const foot = v.p.y - d.ride;
-	const head = v.p.y + d.hh;
-	const iy = (d.hw * d.hw + d.hl * d.hl) / 3;
-	for (const off of c.off) {
-		const cx = v.p.x + fw.x * off;
-		const cz = v.p.z + fw.z * off;
-		const cy = fw.y * off;
-		for (const i of arena.near(cx, cz)) {
-			if (!alive[i]) continue;
-			const p = arena.props[i];
-			const dx = cx - p.x;
-			const dz = cz - p.z;
-			let mx = 0;
-			let mz = 0;
-			let depth = 0;
-			if (p.round) {
-				const dist = Math.hypot(dx, dz);
-				depth = p.hx + c.r - dist;
-				if (depth <= 0) continue;
-				mx = dist > 1e-4 ? dx / dist : 1;
-				mz = dist > 1e-4 ? dz / dist : 0;
-				if (foot + cy > p.y + p.h || head + cy < p.y) continue;
-			} else {
-				const lx = dx * p.cos - dz * p.sin;
-				const lz = dx * p.sin + dz * p.cos;
-				const qx = clamp(lx, -p.hx, p.hx);
-				const qz = clamp(lz, -p.hz, p.hz);
-				const surf = p.y + p.s0 + (p.s1 - p.s0) * (qz + p.hz) / (2 * p.hz);
-				if (p.walk && surf <= foot + cy + STEP_UP) continue;
-				if (foot + cy > surf || head + cy < p.y) continue;
-				let ex = lx - qx;
-				let ez = lz - qz;
-				const dist = Math.hypot(ex, ez);
-				if (dist > c.r) continue;
-				if (dist > 1e-4) {
-					ex /= dist;
-					ez /= dist;
-					depth = c.r - dist;
-				} else {
-					const px = p.hx - Math.abs(lx);
-					const pz = p.hz - Math.abs(lz);
-					if (px < pz) {
-						ex = Math.sign(lx) || 1;
-						ez = 0;
-						depth = px + c.r;
-					} else {
-						ex = 0;
-						ez = Math.sign(lz) || 1;
-						depth = pz + c.r;
-					}
-				}
-				mx = ex * p.cos + ez * p.sin;
-				mz = -ex * p.sin + ez * p.cos;
-			}
-			const ax = fw.x * off;
-			const az = fw.z * off;
-			const pvx = v.v.x + v.w.y * az;
-			const pvz = v.v.z - v.w.y * ax;
-			const vn = pvx * mx + pvz * mz;
-			if (p.smash) {
-				const sp = Math.hypot(v.v.x, v.v.z);
-				if (sp * d.mass > 4.5 || sp > 6) {
-					if (hooks) hooks.smash(i, v, sp);
-					v.v.mul(.985);
-					continue;
-				}
-			}
-			v.p.x += mx * Math.min(depth, .8);
-			v.p.z += mz * Math.min(depth, .8);
-			if (vn >= 0) continue;
-			const rn = az * mx - ax * mz;
-			const j = -1.22 * vn / (1 + rn * rn / iy);
-			v.v.x += mx * j;
-			v.v.z += mz * j;
-			v.w.y += rn * j / iy * .7;
-			if (hooks && vn < -7) hooks.bump(v, -vn, cx - mx * c.r, v.p.y, cz - mz * c.r);
-		}
-	}
-}
-/** Tabrakan antar kendaraan. onRam(a, b, speed) dipanggil kalau keras. */
-function collideVehicles(a, b, onRam) {
-	if (Math.abs(a.p.y - b.p.y) > a.def.hh + b.def.hh + .2) return;
-	const reach = a.def.hl + b.def.hl + 1;
-	if (Math.abs(a.p.x - b.p.x) > reach || Math.abs(a.p.z - b.p.z) > reach) return;
-	const ca = circles(a.def);
-	const cb = circles(b.def);
-	a.q.fwd(fw);
-	b.q.fwd(f);
-	let best = 0;
-	let mx = 0;
-	let mz = 0;
-	let oa = 0;
-	let ob = 0;
-	for (const i of ca.off) for (const j of cb.off) {
-		const dx = a.p.x + fw.x * i - (b.p.x + f.x * j);
-		const dz = a.p.z + fw.z * i - (b.p.z + f.z * j);
-		const dist = Math.hypot(dx, dz);
-		const depth = ca.r + cb.r - dist;
-		if (depth > best) {
-			best = depth;
-			mx = dist > 1e-4 ? dx / dist : 1;
-			mz = dist > 1e-4 ? dz / dist : 0;
-			oa = i;
-			ob = j;
-		}
-	}
-	if (best <= 0) return;
-	const ma = a.def.mass;
-	const mb = b.def.mass;
-	const tot = ma + mb;
-	a.p.x += mx * best * (mb / tot);
-	a.p.z += mz * best * (mb / tot);
-	b.p.x -= mx * best * (ma / tot);
-	b.p.z -= mz * best * (ma / tot);
-	const ax = fw.x * oa, az = fw.z * oa, bx = f.x * ob, bz = f.z * ob;
-	const rvx = a.v.x + a.w.y * az - (b.v.x + b.w.y * bz);
-	const rvz = a.v.z - a.w.y * ax - (b.v.z - b.w.y * bx);
-	const vn = rvx * mx + rvz * mz;
-	if (vn >= 0) return;
-	const ia = (a.def.hw ** 2 + a.def.hl ** 2) / 3 * ma;
-	const ib = (b.def.hw ** 2 + b.def.hl ** 2) / 3 * mb;
-	const ra = az * mx - ax * mz;
-	const rb = bz * mx - bx * mz;
-	const j = -1.35 * vn / (1 / ma + 1 / mb + ra * ra / ia + rb * rb / ib);
-	a.v.x += mx * j / ma;
-	a.v.z += mz * j / ma;
-	b.v.x -= mx * j / mb;
-	b.v.z -= mz * j / mb;
-	a.w.y += ra * j / ia * .8;
-	b.w.y -= rb * j / ib * .8;
-	if (onRam && vn < -7) onRam(a, b, -vn, a.p.x + ax - mx * ca.r, (a.p.y + b.p.y) / 2, a.p.z + az - mz * ca.r);
 }
 // src/core/waves.ts
 /** Jumlah musuh yang boleh ada di arena sekaligus. */
@@ -6169,6 +6933,8 @@ var World = class {
 	projectiles = [];
 	propAlive;
 	propHp;
+	/** Hitung mundur sampai barang yang hancur dibangun lagi */
+	propT;
 	pickupType;
 	pickupT;
 	brains = [];
@@ -6181,6 +6947,7 @@ var World = class {
 	/** Mode Bertahan; null = duel biasa */
 	waves = null;
 	rng;
+	traffic = new Traffic(this);
 	nextId = 1;
 	cmds = [];
 	constructor(seed = 1, arena) {
@@ -6189,6 +6956,7 @@ var World = class {
 		const n = this.arena.props.length;
 		this.propAlive = new Uint8Array(n);
 		this.propHp = new Float32Array(n);
+		this.propT = new Float32Array(n);
 		this.pickupType = new Uint8Array(this.arena.pickups.length);
 		this.pickupT = new Float32Array(this.arena.pickups.length);
 		for (let i = 0; i < 6; i++) {
@@ -6248,6 +7016,7 @@ var World = class {
 			v.alive = false;
 		}
 		for (const v of this.vehicles) if (v.active) this.respawn(v, true);
+		this.traffic.reset();
 		this.waves?.reset();
 	}
 	/** Mode Bertahan: semua kursi selain pemain dipakai gelombang musuh. */
@@ -6360,8 +7129,10 @@ var World = class {
 				if (vb.active && vb.alive) collideVehicles(va, vb, this.onRam);
 			}
 		}
+		this.traffic.step(dt);
 		this.stepProjectiles(dt);
 		this.stepPickups(dt);
+		if (this.tick % 30 === 0) this.rebuild(.5);
 		if (play) this.waves?.step(dt);
 	}
 	finish() {
@@ -6479,7 +7250,10 @@ var World = class {
 	stepVortex(v, dt) {
 		v.vortexT -= dt;
 		const last = v.vortexT <= 0;
-		if (last) this.emit(EV.fling, v.id, 0, 12, v.p);
+		if (last) {
+			this.emit(EV.fling, v.id, 0, 12, v.p);
+			this.traffic.shove(v.p, 12, 17, 8);
+		}
 		for (const o of this.vehicles) {
 			if (o.team === v.team || !o.active || !o.alive) continue;
 			dir.copy(v.p).sub(o.p);
@@ -6545,11 +7319,29 @@ var World = class {
 		dir.z += this.rng.range(-.015, .015);
 		dir.norm();
 		const end = muzzle.clone().addS(dir, RULES.gunRange);
-		const k = this.arena.raycast(muzzle, end, this.propAlive);
+		let k = this.arena.raycast(muzzle, end, this.propAlive);
 		const prop = this.arena.hitProp;
+		const civ = this.civHit(muzzle, end, .1, k);
+		if (civ) k = this.civAt;
 		end.copy(muzzle).addS(dir, RULES.gunRange * k);
 		this.emit(EV.shot, v.id, 255, k < 1 ? 1 : 0, muzzle, end);
-		if (prop >= 0) this.hitProp(prop, RULES.gunDamage * 1.6 * v.def.dmg, v.id);
+		if (civ) this.traffic.hurt(civ, RULES.gunDamage * v.def.dmg, v.id, muzzle);
+		else if (prop >= 0) this.hitProp(prop, RULES.gunDamage * 1.6 * v.def.dmg, v.id);
+	}
+	civAt = 1;
+	/** Kendaraan warga pertama di garis p0-p1; letaknya (0-1) ditaruh di civAt. */
+	civHit(p0, p1, pad, max = 1) {
+		let best = null;
+		this.civAt = max;
+		for (const c of this.traffic.list) {
+			if (!c.on) continue;
+			const t = bodyHit(c.v, p0, p1, pad, p0.dist(p1));
+			if (t >= 0 && t < this.civAt) {
+				this.civAt = t;
+				best = c;
+			}
+		}
+		return best;
 	}
 	spawnProj(type, owner, p, v, ttl, target = -1) {
 		const pr = {
@@ -6638,6 +7430,7 @@ var World = class {
 				o.slowT = Math.max(o.slowT, 1.2);
 				this.damage(o, 25 * k * v.def.dmg * this.botDamage(v.id), v.id, v.p, CAUSE.special);
 			}
+			this.traffic.shove(v.p, 20, 20, 8);
 			for (let i = 0; i < this.arena.props.length; i++) {
 				const p = this.arena.props[i];
 				if (p.smash && this.propAlive[i] && Math.hypot(p.x - v.p.x, p.z - v.p.z) < 15) this.breakProp(i, v.id, 14);
@@ -6744,10 +7537,15 @@ var World = class {
 			if (o.id !== p.owner && this.sameTeam(p.owner, o)) continue;
 			if (o.id === p.owner && (!armed || p.age < (p.type === PROJ.mine ? 1.6 : .8) || p.type === PROJ.homing || p.type === PROJ.tire || p.type === PROJ.rooster || p.type === PROJ.rocket)) continue;
 			if (!armed) continue;
-			if (hitsBody(o, a, b, p.type === PROJ.mine ? .9 : p.type === PROJ.tire || p.type === PROJ.barrel ? .55 : .3)) {
+			if (bodyHit(o, a, b, p.type === PROJ.mine ? .9 : p.type === PROJ.tire || p.type === PROJ.barrel ? .55 : .3, 3) >= 0) {
 				this.explode(p, o.id);
 				return false;
 			}
+		}
+		if (armed && p.type !== PROJ.mine && this.civHit(a, b, .3)) {
+			p.p.copy(a).addS(p.v, dt * this.civAt);
+			this.explode(p, -1);
+			return false;
 		}
 		if (p.type !== PROJ.mine || !p.grounded) {
 			const k = this.arena.raycast(a, b, this.propAlive);
@@ -6836,7 +7634,19 @@ var World = class {
 		return p.ttl > 0;
 	}
 	dropScrap(v) {
-		const n = v.boss ? SCRAP.bossDrop : this.waves ? SCRAP.drop - 1 : SCRAP.drop;
+		this.scatter(v, v.boss ? SCRAP.bossDrop : this.waves ? SCRAP.drop - 1 : SCRAP.drop);
+	}
+	/** Kendaraan warga hancur: pengemudinya melompat keluar (di tampilan), muatannya berserakan, tangki meledak besar. */
+	civDown(c, by) {
+		const v = c.v, at = v.p.clone(), tank = c.kind === KIND.tangki;
+		this.emit(EV.civ, c.id, CIV_EV.dead, c.kind + (by + 1) * 8, at, v.v);
+		if (by >= 0) this.vehicles[by].special = Math.min(100, this.vehicles[by].special + 8);
+		this.scatter(v, CIVIL[c.kind].scrap);
+		if (c.kind === KIND.motor) return;
+		this.emit(EV.explode, Math.max(0, by), 100, tank ? 9.5 : 4.5, at);
+		if (tank) this.blast(at, 9.5, 40, 17, by, -1, CAUSE.boom);
+	}
+	scatter(v, n) {
 		for (let i = 0; i < n; i++) {
 			const t = i / n * Math.PI * 2 + this.rng.range(0, 1), s = this.rng.range(3, 7);
 			a.copy(v.p);
@@ -6863,6 +7673,7 @@ var World = class {
 			o.w.z += this.rng.range(-1, 1) * imp * .18;
 			this.damage(o, dmg * k * self * botScale, owner, c, cause);
 		}
+		this.traffic.blast(c, radius, dmg * botScale, push, owner);
 		for (let i = 0; i < this.arena.props.length; i++) {
 			const p = this.arena.props[i];
 			if (p.hp <= 0 || !this.propAlive[i]) continue;
@@ -6874,10 +7685,21 @@ var World = class {
 		this.propHp[i] -= dmg;
 		if (this.propHp[i] <= 0) this.breakProp(i, owner, 8);
 	}
+	/** Warga membangun lagi yang sudah lama hancur, asal tidak ada yang parkir di situ. */
+	rebuild(dt) {
+		for (let i = 0; i < this.propAlive.length; i++) {
+			if (this.propAlive[i] || (this.propT[i] -= dt) > 0) continue;
+			const p = this.arena.props[i], r = Math.hypot(p.hx, p.hz) + 7;
+			if (this.vehicles.some((v) => v.active && v.alive && Math.hypot(v.p.x - p.x, v.p.z - p.z) < r) || this.traffic.list.some((c) => c.on && Math.hypot(c.v.p.x - p.x, c.v.p.z - p.z) < r)) continue;
+			this.propAlive[i] = 1;
+			this.propHp[i] = p.hp;
+		}
+	}
 	breakProp(i, owner, speed) {
 		if (!this.propAlive[i]) return;
 		this.propAlive[i] = 0;
 		const p = this.arena.props[i];
+		this.propT[i] = (p.h > 5 ? 75 : p.explosive ? 50 : 40) + this.rng.range(0, 20);
 		const at = new V3(p.x, p.y + .6, p.z);
 		const by = owner >= 0 ? this.vehicles[owner].v : at;
 		this.emit(EV.smash, i & 255, i >> 8, speed, at, by);
@@ -6946,10 +7768,10 @@ var World = class {
 };
 var la = new V3();
 var lb = new V3();
-/** Ruas garis a-b terhadap kotak bodi kendaraan (diperbesar pad). */
-function hitsBody(o, p0, p1, pad) {
-	const reach = o.def.hl + pad + 2;
-	if (Math.abs(o.p.x - p1.x) > reach + 3 || Math.abs(o.p.z - p1.z) > reach + 3) return false;
+/** Ruas garis a-b terhadap kotak bodi kendaraan (diperbesar pad): letak masuk 0-1, atau -1. len = panjang garis terjauh. */
+function bodyHit(o, p0, p1, pad, len) {
+	const reach = o.def.hl + pad + 2 + len;
+	if (Math.abs(o.p.x - p1.x) > reach || Math.abs(o.p.z - p1.z) > reach) return -1;
 	o.q.invRot(la.copy(p0).sub(o.p), la);
 	o.q.invRot(lb.copy(p1).sub(o.p), lb);
 	const hx = o.def.hw + pad;
@@ -6976,28 +7798,32 @@ function hitsBody(o, p0, p1, pad) {
 	];
 	for (const [s, d, h] of ax) {
 		if (Math.abs(d) < 1e-7) {
-			if (Math.abs(s) > h) return false;
+			if (Math.abs(s) > h) return -1;
 			continue;
 		}
 		const x = (-h - s) / d;
 		const y = (h - s) / d;
 		t0 = Math.max(t0, Math.min(x, y));
 		t1 = Math.min(t1, Math.max(x, y));
-		if (t0 > t1) return false;
+		if (t0 > t1) return -1;
 	}
-	return true;
+	return t0;
 }
 // server/room.ts
+var HOLD = 45;
 /** Satu room: dunia berjalan di server, pemain hanya mengirim input. */
 var Room = class {
 	code;
+	secret;
 	world;
 	clients = /* @__PURE__ */ new Map();
 	emptyFor = 0;
+	seats = [];
 	events = [];
 	inputs = [];
-	constructor(code, arena, level) {
+	constructor(code, arena, level, /** room pribadi hanya bisa dimasuki lewat kode */ secret = false) {
 		this.code = code;
+		this.secret = secret;
 		this.world = new World(Math.random() * 2 ** 31 | 0, arena);
 		this.world.difficulty = level;
 		this.world.fillBots(6);
@@ -7007,13 +7833,20 @@ var Room = class {
 	get full() {
 		return this.clients.size >= 6;
 	}
-	join(ws, name, def) {
-		if (this.full) return false;
-		const taken = new Set([...this.clients.values()].map((c) => c.id));
-		const seat = this.world.vehicles.filter((v) => !taken.has(v.id)).sort((a, b) => a.kills - b.kills)[0];
+	join(ws, name, def, token = "") {
+		for (const c of [...this.clients.values()]) if (token && c.token === token) {
+			this.leave(c.ws);
+			c.ws.terminate();
+		}
+		const back = this.seats.find((s) => s.token === token);
+		if (this.full && !back) return false;
+		const taken = new Set([...this.clients.values()].map((c) => c.id)), held = new Set(this.seats.map((s) => s.id));
+		const id = back?.id ?? this.world.vehicles.filter((v) => !taken.has(v.id)).sort((a, b) => Number(held.has(a.id)) - Number(held.has(b.id)) || a.kills - b.kills)[0].id;
+		this.seats = this.seats.filter((s) => s.id !== id);
 		const client = {
 			ws,
-			id: seat.id,
+			token: randomUUID(),
+			id,
 			name,
 			queue: [],
 			lastSeq: 0,
@@ -7023,25 +7856,41 @@ var Room = class {
 			starved: 0
 		};
 		this.clients.set(ws, client);
-		this.world.addPlayer(seat.id, name, def, false);
-		if (this.clients.size === 1) this.world.startMatch();
+		if (back) this.world.vehicles[id].isBot = false;
+		else {
+			this.world.addPlayer(id, name, def, false);
+			if (this.clients.size === 1 && !this.seats.length) this.world.startMatch();
+		}
 		this.emptyFor = 0;
 		this.sendTo(ws, {
 			t: "welcome",
-			id: seat.id,
-			code: this.code
+			id,
+			code: this.code,
+			token: client.token
 		});
 		this.roster();
 		return true;
 	}
-	leave(ws) {
+	/** gone: pemain memang keluar. Kalau cuma putus, kursinya ditahan dulu. */
+	leave(ws, gone = false) {
 		const c = this.clients.get(ws);
 		if (!c) return;
 		this.clients.delete(ws);
 		this.inputs[c.id] = null;
-		this.world.removePlayer(c.id);
-		this.world.fillBots(6);
+		if (gone) this.vacate(c.id);
+		else {
+			this.world.vehicles[c.id].isBot = true;
+			this.seats.push({
+				id: c.id,
+				token: c.token,
+				left: HOLD
+			});
+		}
 		this.roster();
+	}
+	vacate(id) {
+		this.world.removePlayer(id);
+		this.world.fillBots(6);
 	}
 	setDef(ws, def) {
 		const c = this.clients.get(ws);
@@ -7064,19 +7913,29 @@ var Room = class {
 	step() {
 		const w = this.world;
 		for (const c of this.clients.values()) {
+			const v = w.vehicles[c.id];
 			const next = c.queue.shift();
 			if (next) {
 				c.last = next.cmd;
 				c.ack = next.seq;
 				c.starved = 0;
-			} else if (++c.starved > 30) c.last = emptyCmd();
+				v.isBot = false;
+			} else if (++c.starved > 30) {
+				c.last = emptyCmd();
+				if (c.starved > 120) v.isBot = true;
+			}
 			this.inputs[c.id] = c.last;
-			const v = w.vehicles[c.id];
 			if (v.defIdx !== c.nextDef && (!v.alive || w.phase === 0)) {
 				v.setDef(c.nextDef);
 				if (v.alive) v.spawn(v.p.x, v.p.z, v.q.yaw(), w.arena);
 				this.roster();
 			}
+		}
+		for (const s of this.seats) s.left -= DT;
+		for (const s of this.seats.filter((x) => x.left <= 0)) {
+			this.seats = this.seats.filter((x) => x !== s);
+			this.vacate(s.id);
+			this.roster();
 		}
 		w.step(this.inputs);
 		if (w.phase === 2 && w.phaseT <= 0) w.startMatch();
@@ -7121,7 +7980,15 @@ var MIME = {
 	".txt": "text/plain; charset=utf-8"
 };
 var LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-var MAX_ROOMS = 40;
+/** Server kecil di internet sebaiknya lebih sedikit; atur lewat MAX_ROOMS. */
+var MAX_ROOMS = Math.max(1, Number(process.env.MAX_ROOMS) || 40);
+var SILENT = 25e3;
+/** Permintaan dari jaringan rumah sendiri, bukan lewat perantara internet. */
+function nearby(req) {
+	if (req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || req.headers["cf-connecting-ip"]) return false;
+	const ip = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+	return ip === "::1" || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|f[cde])/i.test(ip);
+}
 /** Alamat LAN PC ini, yang paling mungkin dipakai HP ditaruh di depan. */
 function lanAddresses() {
 	const out = [];
@@ -7145,6 +8012,7 @@ function startServer(opts) {
 	const arena = new Arena();
 	const rooms = /* @__PURE__ */ new Map();
 	let port = opts.port;
+	const packed = /* @__PURE__ */ new Map();
 	const http = createServer((req, res) => {
 		const path = decodeURIComponentSafe((req.url ?? "/").split("?")[0]);
 		if (path === "/info") {
@@ -7154,9 +8022,9 @@ function startServer(opts) {
 			});
 			res.end(JSON.stringify({
 				game: "vigilate",
-				protocol: 2,
+				protocol: 3,
 				port,
-				lan: lanAddresses(),
+				lan: nearby(req) ? lanAddresses() : [],
 				rooms: rooms.size
 			}));
 			return;
@@ -7168,12 +8036,30 @@ function startServer(opts) {
 			res.end("Tidak ditemukan");
 			return;
 		}
-		res.writeHead(200, {
-			"content-type": MIME[extname(file)] ?? "application/octet-stream",
+		const type = MIME[extname(file)] ?? "application/octet-stream";
+		const head = {
+			"content-type": type,
 			"cache-control": rel.startsWith(`${sep}assets`) ? "public, max-age=31536000, immutable" : "no-cache"
-		});
+		};
+		if (/^(text|application)\//.test(type) && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) {
+			const at = statSync(file).mtimeMs;
+			let z = packed.get(file);
+			if (z?.at !== at) packed.set(file, z = {
+				at,
+				data: gzipSync(readFileSync(file))
+			});
+			res.writeHead(200, {
+				...head,
+				"content-encoding": "gzip",
+				vary: "accept-encoding"
+			});
+			res.end(z.data);
+			return;
+		}
+		res.writeHead(200, head);
 		createReadStream(file).pipe(res);
 	});
+	const heard = /* @__PURE__ */ new WeakMap();
 	const wss = new import_websocket_server.default({
 		server: http,
 		path: "/ws",
@@ -7193,13 +8079,16 @@ function startServer(opts) {
 		}));
 		ws.close();
 	};
-	wss.on("connection", (ws) => {
+	wss.on("connection", (ws, req) => {
+		if (wss.clients.size > MAX_ROOMS * 6 + 40) return ws.close();
+		const near = nearby(req);
 		let room = null;
 		let budget = 400;
 		let stamp = Date.now();
 		const idle = setTimeout(() => {
 			if (!room) ws.close();
 		}, 1e4);
+		heard.set(ws, Date.now());
 		ws.on("error", () => ws.terminate());
 		ws.on("close", () => {
 			clearTimeout(idle);
@@ -7209,6 +8098,7 @@ function startServer(opts) {
 			const now = Date.now();
 			budget = Math.min(400, budget + (now - stamp) * .2);
 			stamp = now;
+			heard.set(ws, now);
 			if (--budget < 0) return ws.terminate();
 			if (isBinary) {
 				const d = decodeInputs(raw);
@@ -7227,26 +8117,37 @@ function startServer(opts) {
 				n: Number(m.n) || 0
 			}));
 			if (m.t === "def") return room?.setDef(ws, m.def);
+			if (m.t === "bye") {
+				room?.leave(ws, true);
+				return ws.close();
+			}
 			if (room) return;
-			if (m.v !== 2) return fail(ws, "Versi game berbeda dengan server. Muat ulang halaman.");
+			if (m.v !== 3) return fail(ws, "Versi game berbeda dengan server. Muat ulang halaman.");
 			const name = cleanName(m.name);
 			const def = cleanInt(m.def, VEHICLES.length);
+			let token = "";
 			if (m.t === "join") {
 				const r = rooms.get(String(m.code ?? "").toUpperCase().trim());
 				if (!r) return fail(ws, "Kode room tidak ditemukan. Cek lagi kodenya.");
-				if (r.full) return fail(ws, "Room sudah penuh (6 pemain).");
+				token = typeof m.token === "string" ? m.token.slice(0, 64) : "";
+				if (!r.join(ws, name, def, token)) return fail(ws, "Room sudah penuh (6 pemain).");
 				room = r;
-			} else if (m.t === "quick") room = [...rooms.values()].filter((r) => !r.full).sort((a, b) => b.clients.size - a.clients.size)[0] ?? null;
+				return;
+			} else if (m.t === "quick") room = [...rooms.values()].filter((r) => !r.full && (near || !r.secret)).sort((a, b) => b.clients.size - a.clients.size)[0] ?? null;
 			if (!room) {
 				if (m.t !== "create" && m.t !== "quick") return;
 				if (rooms.size >= MAX_ROOMS) return fail(ws, "Server sedang penuh. Coba lagi sebentar.");
 				const code = newCode();
-				room = new Room(code, arena, m.t === "create" ? cleanInt(m.level, DIFFICULTY.length) : 1);
+				room = new Room(code, arena, m.t === "create" ? cleanInt(m.level, DIFFICULTY.length) : 1, m.t === "create");
 				rooms.set(code, room);
 			}
 			room.join(ws, name, def);
 		});
 	});
+	const sweep = setInterval(() => {
+		const now = Date.now();
+		for (const c of wss.clients) if (now - (heard.get(c) ?? now) > SILENT) c.terminate();
+	}, 5e3);
 	let last = performance.now();
 	let acc = 0;
 	const timer = setInterval(() => {
@@ -7257,7 +8158,7 @@ function startServer(opts) {
 			acc -= DT;
 			for (const [code, r] of rooms) {
 				r.step();
-				if (r.emptyFor > 15) rooms.delete(code);
+				if (r.emptyFor > 50) rooms.delete(code);
 			}
 		}
 	}, 8);
@@ -7271,6 +8172,7 @@ function startServer(opts) {
 				rooms,
 				close: () => {
 					clearInterval(timer);
+					clearInterval(sweep);
 					wss.clients.forEach((c) => c.terminate());
 					wss.close();
 					http.close();

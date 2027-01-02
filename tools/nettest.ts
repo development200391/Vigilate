@@ -3,6 +3,7 @@ import WebSocket from 'ws';
 import { startServer } from '../server/app';
 import { Arena } from '../src/core/arena';
 import { BTN, DT, emptyCmd } from '../src/core/defs';
+import { PROTOCOL } from '../src/net/protocol';
 import { NetSession, type JoinMode, type SocketLike } from '../src/net/session';
 
 const arena = new Arena();
@@ -42,7 +43,7 @@ const check = (ok: boolean, label: string): void => {
   if (!ok) fails.push(label);
 };
 const connect = async (name: string, def: number, join: JoinMode, ms = 40, jitter = 15): Promise<NetSession> => {
-  const c = new NetSession(lagged(ms, jitter), arena, name, def, join);
+  const c = new NetSession(() => lagged(ms, jitter), arena, name, def, join);
   const t = Date.now();
   while (!c.closed && c.localId < 0 && Date.now() - t < 3000) await sleep(10);
   return c;
@@ -55,7 +56,7 @@ check(b.localId >= 0 && b.code === a.code && b.localId !== a.localId, 'gabung pa
 const c = await connect('Citra', 3, { mode: 'quick' }, 110, 40);
 check(c.code === a.code, 'main cepat masuk ke room yang ada');
 let msg = '';
-const bad = new NetSession(lagged(5, 0), arena, 'X', 0, { mode: 'join', code: 'ZZZZ' });
+const bad = new NetSession(() => lagged(5, 0), arena, 'X', 0, { mode: 'join', code: 'ZZZZ' });
 bad.onClose = (m) => { msg = m; };
 await sleep(200);
 check(msg.includes('tidak ditemukan'), `kode salah ditolak: "${msg}"`);
@@ -105,10 +106,40 @@ all.forEach((s, i) => {
   check(pct(errs[i], 0.5) < 0.12, `prediksi halus untuk klien ${i + 1}`);
   check(path[i] > 60, `klien ${i + 1} benar-benar bergerak`);
 });
+{
+  // kendaraan warga di klien sama dengan di server
+  const civ = room.world.traffic.list.filter((q) => q.on), same = civ.filter((q) => { const k = a.world.traffic.list[q.id]; return k.on && k.kind === q.kind && k.v.p.dist(q.v.p) < 3; });
+  check(civ.length > 5 && same.length >= civ.length - 1, `kendaraan warga tersinkron (${same.length}/${civ.length})`);
+}
 check(events > 20, `kejadian terkirim (${events})`);
 check(a.world.vehicles[b.localId].name === 'Budiscript', `nama dibersihkan: ${a.world.vehicles[b.localId].name}`);
 console.log(`  data masuk ${(bytesIn / SEC / 3 / 1024).toFixed(1)} KB/detik per pemain`);
 
+// sinyal putus: mobil dijalankan bot, lalu pemain kembali ke kursi, nama, dan poin yang sama
+{
+  const seat = b.localId, v = room.world.vehicles[seat];
+  let lost = 0, back = 0;
+  b.onLost = (x) => { if (x) lost++; else back++; };
+  v.kills = 7;
+  for (const ws of [...room.clients.values()].filter((q) => q.id === seat).map((q) => q.ws)) ws.terminate();
+  await sleep(300);
+  check(v.active && v.isBot && v.name === 'Budiscript', 'putus: mobilnya dijalankan bot');
+  for (let i = 0; i < 40 && !back; i++) { await sleep(60); b.update(0.06, emptyCmd()); }
+  for (let i = 0; i < 20; i++) { await sleep(30); b.update(0.03, { ...emptyCmd(), throttle: 1 }); }
+  check(lost === 1 && back === 1 && b.localId === seat && !v.isBot && v.kills === 7, `tersambung lagi ke kursi yang sama dengan poin utuh (${v.kills})`);
+  check(b.poses[seat].p.dist(v.p) < 4, 'posisinya langsung cocok lagi');
+}
+// room pribadi tidak dimasuki orang asing dari internet
+{
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { 'x-forwarded-for': '203.0.113.9' } });
+  await new Promise((r) => ws.on('open', r));
+  const got = new Promise<string>((r) => ws.on('message', (d, bin) => { if (!bin) { const m = JSON.parse(String(d)); if (m.t === 'welcome') r(m.code); } }));
+  ws.send(JSON.stringify({ t: 'quick', v: PROTOCOL, name: 'Asing', def: 0 }));
+  check((await got) !== a.code, 'main cepat dari internet tidak nyasar ke room pribadi');
+  const info = (await (await fetch(`http://127.0.0.1:${port}/info`, { headers: { 'x-forwarded-for': '203.0.113.9' } })).json()) as { lan: string[] };
+  check(info.lan.length === 0, 'alamat jaringan rumah tidak dibocorkan ke internet');
+  ws.close();
+}
 b.dispose();
 await sleep(400);
 check(room.clients.size === 2 && room.world.vehicles.filter((v) => v.active).length === 6, 'pemain keluar diganti bot');

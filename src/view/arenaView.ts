@@ -7,6 +7,7 @@ import { MAT } from '../gfx/mats';
 import { LAYER } from '../gfx/shadow';
 import type { TexName } from '../gfx/textures';
 import { buildWater } from '../gfx/water';
+import { STREET } from './civil';
 import { MeshBuf } from './meshbuf';
 
 const WALLS = [0xf1e3c2, 0x9fd0c4, 0xf0b8a0, 0xbcd3ea, 0xf3d98b, 0xd9c6e6];
@@ -17,6 +18,7 @@ export class ArenaView {
   private smash = new Map<number, { mesh: THREE.InstancedMesh[]; slot: number; base: THREE.Matrix4 }>();
   private alive: Uint8Array;
   private falling: { i: number; t: number; dir: number }[] = [];
+  private rising: { i: number; t: number }[] = [];
   readonly puddles: readonly Puddle[];
   /** Dipanggil kalau bentuk arena berubah, supaya bayangan statis digambar ulang. */
   onChange: () => void = () => undefined;
@@ -181,13 +183,13 @@ export class ArenaView {
     const groups = new Map<string, number[]>();
     this.arena.props.forEach((p, i) => {
       if (!p.smash && p.kind !== 'pump') return;
-      const key = `${p.kind}-${p.kind === 'stall' ? p.variant % 4 : p.kind === 'warung' ? p.variant % 3 : p.kind === 'palm' ? p.variant % 2 : 0}`;
+      const key = `${p.kind}-${p.kind === 'stall' ? p.variant % 4 : p.kind === 'warung' ? p.variant % 3 : p.kind === 'palm' ? p.variant % 2 : p.kind === 'motor' ? p.variant % 4 : p.kind === 'cart' ? p.variant % 2 : STREET[p.kind] ? p.variant % 3 : 0}`;
       (groups.get(key) ?? groups.set(key, []).get(key)!).push(i);
     });
     for (const list of groups.values()) {
       const m = new MeshBuf();
       build(m, this.arena.props[list[0]], this.arena);
-      const meshes: THREE.InstancedMesh[] = [new THREE.InstancedMesh(m.geometry(), this.arena.props[list[0]].kind === 'palm' ? MAT.cut : MAT.solid, list.length)];
+      const meshes: THREE.InstancedMesh[] = [new THREE.InstancedMesh(m.geometry(), LEAFY.has(this.arena.props[list[0]].kind) ? MAT.cut : MAT.solid, list.length)];
       const sg = m.signGeometry();
       if (sg) meshes.push(new THREE.InstancedMesh(sg, MAT.sign, list.length));
       list.forEach((i, slot) => {
@@ -222,9 +224,11 @@ export class ArenaView {
       const s = this.smash.get(i)!;
       if (alive[i]) {
         this.falling = this.falling.filter((f) => f.i !== i);
-        this.setMatrix(i, s.base);
+        // dibangun lagi warga: muncul membesar, bukan tiba-tiba ada
+        if (dt > 0) this.rising.push({ i, t: 0 }); else this.setMatrix(i, s.base);
       } else {
         const p = this.arena.props[i];
+        this.rising = this.rising.filter((f) => f.i !== i);
         if (p.h > 5) this.falling.push({ i, t: 0, dir: this.fallDir.get(i) ?? 0 });
         else this.setMatrix(i, ZERO);
       }
@@ -241,13 +245,22 @@ export class ArenaView {
       this.setMatrix(f.i, f.t > 4.5 ? ZERO : m);
     }
     this.falling = this.falling.filter((f) => f.t <= 4.5);
+    for (const f of this.rising) {
+      f.t += dt;
+      this.onChange();
+      const t = Math.min(1, f.t / 0.5), k = 1 - (1 - t) ** 3 + Math.sin(t * Math.PI) * 0.12;
+      this.setMatrix(f.i, t >= 1 ? this.smash.get(f.i)!.base : this.smash.get(f.i)!.base.clone().scale(V1.set(k, k, k)));
+    }
+    this.rising = this.rising.filter((f) => f.t < 0.5);
   }
   private fallDir = new Map<number, number>();
   setFallDir(i: number, dir: number): void {
     this.fallDir.set(i, dir);
   }
 }
-const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), V1 = new THREE.Vector3();
+/** Yang bergoyang kena angin atau dilihat dari dua sisi */
+const LEAFY = new Set<PropKind>(['palm', 'umbul', 'jemuran']);
 
 // ---------- tumbuhan ----------
 
@@ -491,6 +504,8 @@ function build(m: MeshBuf, p: Prop, arena: Arena): void {
     },
     palm: () => palm(m, p.variant),
     tree: () => tree(m, p.variant),
+    motor: () => STREET.motor!(m, p.variant), pagar: () => STREET.pagar!(m, p.variant), kursi: () => STREET.kursi!(m, p.variant),
+    tong: () => STREET.tong!(m, p.variant), jemuran: () => STREET.jemuran!(m, p.variant), umbul: () => STREET.umbul!(m, p.variant),
     pole: () => {
       m.cyl(0, 4, 0, 0.19, 0.13, 8, 6, 0xa9a59c, { tex: 'concrete' });
       m.box(0, 7.4, 0, 1.9, 0.12, 0.12, 0x5f4026);

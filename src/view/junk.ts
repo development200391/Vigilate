@@ -5,6 +5,7 @@ import type { Pose } from '../net/session';
 import { RULES } from '../core/defs';
 import { V3 } from '../core/math';
 import { LAYER } from '../gfx/shadow';
+import { MeshBuf } from './meshbuf';
 
 export interface Junk {
   obj: THREE.Object3D;
@@ -16,11 +17,14 @@ export interface Junk {
   /** ketahanan terhadap tendangan: bangkai lebih berat daripada bumper */
   heavy: number;
   scale: number;
+  /** potongan barang jalanan: jatahnya terpisah dari bagian mobil */
+  street: boolean;
   onTick: ((j: Junk, dt: number) => void) | null;
   onEnd: () => void;
 }
 const C = new THREE.Vector3(), R = new THREE.Vector3(), F = new THREE.Vector3(), Qd = new THREE.Quaternion(), M = new THREE.Matrix4(), S = new THREE.Vector3(), L = new V3();
-const WHEELS = 28;
+const WHEELS = 28, BALLS = 56;
+interface Ball { p: THREE.Vector3; v: THREE.Vector3; r: number; age: number; life: number; spin: number; c: THREE.Color }
 
 /** Bagian copot, roda lepas, dan bangkai: fisika ringan yang hanya ada di tampilan. Bisa ditendang mobil yang lewat. */
 export class JunkYard {
@@ -28,6 +32,8 @@ export class JunkYard {
   private list: Junk[] = [];
   private wheels: THREE.InstancedMesh;
   cap = 14;
+  private balls: Ball[] = [];
+  private ballMesh: THREE.InstancedMesh;
 
   constructor(private arena: Arena, wheel: THREE.BufferGeometry, mat: THREE.Material) {
     this.wheels = new THREE.InstancedMesh(wheel, mat, WHEELS);
@@ -35,14 +41,55 @@ export class JunkYard {
     this.wheels.layers.set(LAYER.dynamic);
     this.wheels.count = 0;
     this.group.add(this.wheels);
+    const fruit = new MeshBuf();
+    fruit.ball(0, 0, 0, 1, 0xffffff, { seg: 8, tex: 'paint' });
+    fruit.cyl(0, 1, 0, 0.1, 0.06, 0.3, 4, 0x3a4a1a);
+    this.ballMesh = new THREE.InstancedMesh(fruit.geometry(), mat, BALLS);
+    this.ballMesh.setColorAt(0, new THREE.Color(1, 1, 1)); // warna per buah harus ada sejak awal supaya shadernya tidak disusun ulang
+    this.ballMesh.frustumCulled = false;
+    this.ballMesh.layers.set(LAYER.dynamic);
+    this.ballMesh.count = 0;
+    this.group.add(this.ballMesh);
+  }
+
+  /** Buah menggelinding dari lapak yang pecah. */
+  ball(x: number, y: number, z: number, vx: number, vy: number, vz: number, r: number, color: number): void {
+    if (this.balls.length >= BALLS) this.balls.shift();
+    this.balls.push({ p: new THREE.Vector3(x, y, z), v: new THREE.Vector3(vx, vy, vz), r, age: 0, life: 9 + Math.random() * 5, spin: Math.random() * 6, c: new THREE.Color().setHex(color, THREE.SRGBColorSpace) });
+  }
+  private rollBalls(dt: number, cars: readonly Vehicle[], poses: readonly Pose[]): void {
+    let n = 0;
+    for (const b of this.balls) {
+      b.age += dt;
+      if (dt > 0 && b.age < b.life) {
+        b.v.y -= RULES.gravity * dt;
+        b.p.addScaledVector(b.v, dt);
+        const g = this.arena.ground(b.p.x, b.p.z, b.p.y + 0.4) + b.r, gn = this.arena.gn;
+        if (b.p.y < g) { b.p.y = g; if (b.v.y < 0) b.v.y = b.v.y < -1.6 ? -b.v.y * 0.42 : 0; b.v.x += gn.x * 9 * dt; b.v.z += gn.z * 9 * dt; const f = Math.exp(-0.75 * dt); b.v.x *= f; b.v.z *= f; }
+        b.spin += (Math.hypot(b.v.x, b.v.z) * dt) / b.r;
+        for (const c of cars) {
+          if (!c.active || !c.alive) continue;
+          const p = poses[c.id].p, sp = Math.hypot(c.v.x, c.v.z);
+          if (sp < 2 || Math.hypot(b.p.x - p.x, b.p.z - p.z) > c.def.hw + 0.5 || Math.abs(b.p.y - p.y) > c.def.ride + 0.6) continue;
+          b.v.set(c.v.x * 1.1 + (b.p.x - p.x) * 3, 2 + sp * 0.15, c.v.z * 1.1 + (b.p.z - p.z) * 3);
+        }
+      }
+      const k = b.r * Math.max(0, Math.min(1, (b.life + 0.5 - b.age) * 2));
+      Qd.setFromAxisAngle(C.set(b.v.z, 0, -b.v.x).lengthSq() > 1e-4 ? C.normalize() : C.set(1, 0, 0), b.spin);
+      this.ballMesh.setMatrixAt(n, M.compose(b.p, Qd, S.set(k, k, k)));
+      this.ballMesh.setColorAt(n++, b.c);
+    }
+    this.balls = this.balls.filter((b) => b.age < b.life + 0.5);
+    this.ballMesh.count = n;
+    if (n) { this.ballMesh.instanceMatrix.needsUpdate = true; this.ballMesh.instanceColor!.needsUpdate = true; }
   }
   get count(): number { return this.list.length; }
 
-  add(j: Omit<Junk, 'age' | 'rest' | 'onTick' | 'onEnd'> & { onTick?: Junk['onTick']; onEnd?: () => void }): Junk {
-    const n: Junk = { onTick: null, onEnd: () => undefined, ...j, age: 0, rest: 0 } as Junk;
+  add(j: Omit<Junk, 'age' | 'rest' | 'onTick' | 'onEnd' | 'street'> & { street?: boolean; onTick?: Junk['onTick']; onEnd?: () => void }): Junk {
+    const n: Junk = { onTick: null, onEnd: () => undefined, street: false, ...j, age: 0, rest: 0 } as Junk;
     // terlalu banyak: bagian paling tua (bukan bangkai) menghilang duluan
-    const same = this.list.filter((x) => (x.wheel !== null) === (n.wheel !== null) && x.heavy < 0.5);
-    if (n.heavy < 0.5 && same.length >= (n.wheel ? WHEELS - 1 : this.cap)) this.end(same[0]);
+    const same = this.list.filter((x) => (x.wheel !== null) === (n.wheel !== null) && x.street === n.street && x.heavy < 0.5);
+    if (n.heavy < 0.5 && same.length >= (n.wheel ? WHEELS - 1 : n.street ? Math.round(this.cap * 1.3) : this.cap)) this.end(same[0]);
     this.list.push(n);
     if (!n.wheel) this.group.add(n.obj);
     return n;
@@ -53,10 +100,11 @@ export class JunkYard {
     this.group.remove(j.obj);
     j.onEnd();
   }
-  clear(): void { for (const j of [...this.list]) this.end(j); this.wheels.count = 0; }
+  clear(): void { for (const j of [...this.list]) this.end(j); this.wheels.count = this.ballMesh.count = 0; this.balls = []; }
 
   update(dt: number, cars: readonly Vehicle[], poses: readonly Pose[]): void {
     let wi = 0;
+    this.rollBalls(dt, cars, poses);
     for (const j of [...this.list]) {
       j.age += dt;
       if (j.age > j.life + 1.4) { this.end(j); continue; }

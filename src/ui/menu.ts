@@ -124,7 +124,8 @@ export class Menu {
           <div class="stack note">
             <p><b>Di HP:</b> jempol kiri menyetir, gas jalan sendiri selama disentuh. Tarik ke bawah untuk mundur.</p>
             <p><b>Kotak putih</b> memperbaiki bodi. <b>Kotak kuning</b> mengisi turbo dan jurus.</p>
-            <p><b>Pompa bensin dan drum merah</b> meledak. Pancing musuh ke sana.</p>
+            <p><b>Pompa bensin, drum merah, dan truk tangki</b> meledak. Pancing musuh ke dekatnya.</p>
+            <p><b>Mobil box</b> (titik kuning di peta) penuh rongsokan. Jebol, lalu pungut isinya.</p>
             <p><b>Meter jurus</b> terisi pelan-pelan, lebih cepat kalau kamu melukai musuh.</p>
             <p><b>Gir emas</b> dari mobil hancur adalah rongsokan. Lewati untuk memungut, lalu pakai di Garasi.</p>
             <p>Gamepad juga bisa: RT gas, LT rem, A senapan, X senjata, Y jurus, LB turbo.</p>
@@ -141,7 +142,7 @@ export class Menu {
         </div></section>`),
       pause: el(`<section class="screen panel" hidden><div class="box narrow">
         <header><h2>Ngopi dulu</h2></header><p class="note room"></p>
-        <div class="stack"><button type="button" class="btn main" data-a="resume">Lanjut</button><button type="button" class="btn" data-a="settings">Setelan</button><button type="button" class="btn" data-a="help">Cara main</button><button type="button" class="btn" data-a="quit">Keluar ke menu</button></div>
+        <div class="stack"><button type="button" class="btn main" data-a="resume">Lanjut</button><button type="button" class="btn" data-a="share" hidden>Ajak teman</button><button type="button" class="btn" data-a="settings">Setelan</button><button type="button" class="btn" data-a="help">Cara main</button><button type="button" class="btn" data-a="quit">Keluar ke menu</button></div>
         </div></section>`),
       result: el(`<section class="screen panel" hidden><div class="box">
         <header><h2></h2></header><table><thead><tr><th></th><th>Sopir</th><th>Poin</th><th>Ringsek</th></tr></thead><tbody></tbody></table>
@@ -179,8 +180,10 @@ export class Menu {
     if (s === 'goals') this.goals();
     this.refresh();
   }
-  error(msg: string): void {
-    this.s.online.querySelector('.err')!.textContent = msg;
+  error(msg: string, info = false): void {
+    const e = this.s.online.querySelector('.err')!;
+    e.textContent = msg;
+    e.classList.toggle('info', info);
   }
 
   // ---------- server ----------
@@ -211,7 +214,8 @@ export class Menu {
     const local = /^(localhost|127\.|\[?::1)/.test(location.hostname);
     const host = local && this.info.lan[0] ? `${this.info.lan[0]}:${this.info.port}` : location.host;
     const url = `${local ? 'http:' : location.protocol}//${host}`;
-    box.append(el('<p class="note"><b>Ajak teman:</b> sambungkan HP ke WiFi yang sama, lalu pindai kode ini.</p>'));
+    const home = this.info.lan.length > 0;
+    box.append(el(home ? '<p class="note"><b>Ajak teman:</b> sambungkan HP ke WiFi yang sama, lalu pindai kode ini.</p>' : '<p class="note"><b>Ajak teman dari mana saja:</b> pindai kode ini, atau bikin room lalu bagikan linknya dari menu jeda.</p>'));
     const q = qrcode(0, 'M');
     q.addData(url);
     q.make();
@@ -259,6 +263,7 @@ export class Menu {
       case 'create': this.go({ mode: 'create', level: this.set.level }); break;
       case 'join': this.tryJoin(); break;
       case 'resume': this.act.resume(); break;
+      case 'share': void this.share(); break;
       case 'quit': this.act.quit(); break;
       case 'again': this.act.again(); break;
       default:
@@ -353,8 +358,33 @@ export class Menu {
     });
   }
 
-  pause(room: string): void {
-    this.s.pause.querySelector('.room')!.textContent = room ? `Room ${room}. Game online tetap jalan selama kamu di sini.` : '';
+  /** Link yang langsung membuka layar gabung dengan kode room terisi. */
+  private link(room: string): string {
+    const local = /^(localhost|127\.|\[?::1)/.test(location.hostname), lan = local ? this.info?.lan[0] : undefined;
+    return `${lan ? `http://${lan}:${this.info!.port}/` : location.origin + location.pathname}?room=${room}`;
+  }
+  private async share(): Promise<void> {
+    const url = this.link(this.room), note = this.s.pause.querySelector('.room')!;
+    try {
+      if (navigator.share) await navigator.share({ title: 'Vigilate', text: `Ayo ribut di jalan. Kode room: ${this.room}`, url });
+      else { await navigator.clipboard.writeText(url); note.textContent = `Link disalin: ${url}`; }
+    } catch (e) {
+      // dibatalkan pemain: diam saja. Ditolak browser: tampilkan supaya bisa disalin sendiri
+      if ((e as Error).name !== 'AbortError') note.textContent = `Kirim link ini ke temanmu: ${url}`;
+    }
+  }
+  /** Dibuka lewat link ajakan: kode sudah terisi, tinggal nama dan gabung. */
+  invite(code: string): void {
+    const c = code.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4), f = this.s.online.querySelector<HTMLInputElement>('[data-f="code"]')!;
+    f.value = c;
+    if (c.length === 4) this.error(`Kamu diajak ke room ${c}. Isi nama, lalu tekan Gabung.`, true);
+  }
+
+  private room = '';
+  pause(room: string, ping = 0): void {
+    this.room = room;
+    this.s.pause.querySelector<HTMLElement>('[data-a="share"]')!.hidden = !room;
+    this.s.pause.querySelector('.room')!.textContent = room ? `Room ${room}${ping ? `, ping ${ping} ms` : ''}. Game online tetap jalan selama kamu di sini.` : '';
     this.show('pause');
   }
   /** Rincian rongsokan yang didapat, lalu tantangan yang baru selesai. */

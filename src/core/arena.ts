@@ -8,7 +8,8 @@ export const GRID_N = (MAP_HALF * 2) / CELL + 1;
 export type PropKind =
   | 'house' | 'warung' | 'shop' | 'canopy' | 'column' | 'pump' | 'monument' | 'ramp' | 'container' | 'bridge'
   | 'stall' | 'cart' | 'palm' | 'tree' | 'pole' | 'drum' | 'halte' | 'wreck' | 'slab' | 'crane' | 'gapura'
-  | 'watertower' | 'saung' | 'sandpile' | 'cone' | 'billboard' | 'pos';
+  | 'watertower' | 'saung' | 'sandpile' | 'cone' | 'billboard' | 'pos'
+  | 'motor' | 'pagar' | 'kursi' | 'tong' | 'jemuran' | 'umbul';
 
 export interface Prop {
   kind: PropKind;
@@ -369,6 +370,19 @@ export class Arena {
       const d = rng.range(109.5, 117) / m;
       this.add(rng.next() < 0.45 ? 'palm' : 'tree', Math.cos(a) * d, Math.sin(a) * d, { ghost: true, yaw: rng.range(0, 6), variant: rng.int(3) });
     }
+
+    // --- perabot jalanan: semuanya boleh ditabrak ---
+    const small = (kind: PropKind, hx: number, hz: number, h: number, hp: number, at: readonly (readonly [number, number, number?])[], round = false): void =>
+      at.forEach(([x, z, yaw], i) => this.add(kind, x, z, { hx, hz, h, hp, smash: true, round, yaw: yaw ?? 0, variant: i }));
+    small('motor', 0.36, 0.98, 1.2, 6, [[-46.2, 32.4, 0.3], [-44.9, 32.4, 0.34], [-43.6, 32.4, 0.28], [-33.2, 32.4, 0.3], [-31.9, 32.4, 0.26], [16.2, -19.4, E], [16.2, -20.7, E], [16.2, -25.6, E], [16.2, -26.9, E], [-16.6, -11.4, 0.4], [-15.3, -11.4, 0.36]]);
+    small('pagar', 2, 0.14, 1.15, 4, [
+      [-79, 50.4], [-74.8, 50.4], [-63.4, 50.4], [-57.6, 50.4], [-47.6, 50.4], [-41.4, 50.4], [-31.6, 50.4], [-25.4, 50.4],
+      [16.2, 35.6, E], [16.2, 44.2, E], [16.2, 53.8, E], [16.2, 62.2, E], [16.2, 70.8, E], [16.2, 79, E],
+    ]);
+    small('kursi', 1.15, 1.15, 1, 3, [[23.4, 21.6], [16.4, 21.8], [38.4, 21.2], [31.6, 21.4], [56.5, 21.2], [49.6, 21.3], [-50.5, 33.6]], true);
+    small('tong', 0.34, 0.34, 0.95, 3, [[-9.4, 27], [9.3, -12.6], [-9.6, 41], [9.5, 31], [-9.4, 63], [46, -10.6], [-31, -10.2], [-58, 9.6], [30, 9.4], [20.4, -32]], true);
+    small('jemuran', 1.9, 0.3, 1.9, 4, [[-69, 65.5], [-43.5, 66.5], [-26.5, 66], [28.6, 66.4, E], [-67.5, 28.6, E]]);
+    small('umbul', 0.12, 0.12, 5.4, 3, [[-8.6, 24.6], [8.6, 24.6], [-8.6, 33], [8.6, 35.5], [-8.6, 52], [8.6, 52], [-8.6, 69], [8.6, 69], [25.5, -8.9], [47.5, -8.9], [-35, 8.9], [-49, 8.9]], true);
 
     // --- titik muncul, menghadap ke tengah ---
     for (const [x, z] of [[0, 78], [-88, 62], [-88, -30], [-66, -76], [0, -84], [88, -74], [88, -28], [88, 52], [-58, 6.5], [40, -9]]) {

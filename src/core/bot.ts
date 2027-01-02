@@ -184,6 +184,12 @@ function pickHeading(w: World, v: Vehicle, yaw: number, goalYaw: number, speed: 
       const along = dx * sx + dz * sz;
       if (along > 0 && along < reach + 4 && Math.abs(dx * sz - dz * sx) < half + 1) s += 1.4;
     }
+    // kendaraan warga di depan, diperkirakan posisinya sesaat lagi
+    for (const c of w.traffic.list) {
+      if (!c.on) continue;
+      const t = Math.min(0.7, reach / Math.max(8, speed) * 0.5), dx = c.v.p.x + c.v.v.x * t - v.p.x, dz = c.v.p.z + c.v.v.z * t - v.p.z, along = dx * sx + dz * sz;
+      if (along > 0 && along < reach + c.v.def.hl && Math.abs(dx * sz - dz * sx) < half + c.v.def.hw + 0.5) s += c.kind === 2 ? 0.5 : 1.5;
+    }
     if (s < score) {
       score = s;
       best = h;

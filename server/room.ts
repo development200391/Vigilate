@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import type { Arena } from '../src/core/arena';
 import type { InputCmd, SimEvent } from '../src/core/defs';
@@ -6,8 +7,13 @@ import { World } from '../src/core/world';
 import type { ServerMsg } from '../src/net/protocol';
 import { encodeSnapshot, patchAck, SNAP_EVERY } from '../src/net/protocol';
 
+/** Kursi pemain yang sinyalnya putus: mobilnya dijalankan bot sampai dia kembali atau waktunya habis. */
+interface Seat { id: number; token: string; left: number }
+const HOLD = 45;
+
 interface Client {
   ws: WebSocket;
+  token: string;
   id: number;
   name: string;
   queue: { seq: number; cmd: InputCmd }[];
@@ -23,10 +29,11 @@ export class Room {
   readonly world: World;
   readonly clients = new Map<WebSocket, Client>();
   emptyFor = 0;
+  private seats: Seat[] = [];
   private events: SimEvent[] = [];
   private inputs: (InputCmd | null)[] = [];
 
-  constructor(readonly code: string, arena: Arena, level: number) {
+  constructor(readonly code: string, arena: Arena, level: number, /** room pribadi hanya bisa dimasuki lewat kode */ readonly secret = false) {
     this.world = new World((Math.random() * 2 ** 31) | 0, arena);
     this.world.difficulty = level;
     this.world.fillBots(MAX_PLAYERS);
@@ -38,29 +45,44 @@ export class Room {
     return this.clients.size >= MAX_PLAYERS;
   }
 
-  join(ws: WebSocket, name: string, def: number): boolean {
-    if (this.full) return false;
-    const taken = new Set([...this.clients.values()].map((c) => c.id));
-    // ambil alih kursi bot dengan skor terendah
-    const seat = this.world.vehicles.filter((v) => !taken.has(v.id)).sort((a, b) => a.kills - b.kills)[0];
-    const client: Client = { ws, id: seat.id, name, queue: [], lastSeq: 0, ack: 0, last: emptyCmd(), nextDef: def, starved: 0 };
+  join(ws: WebSocket, name: string, def: number, token = ''): boolean {
+    // sambungan lama yang belum ketahuan putus digantikan oleh yang baru
+    for (const c of [...this.clients.values()]) if (token && c.token === token) { this.leave(c.ws); c.ws.terminate(); }
+    const back = this.seats.find((s) => s.token === token);
+    if (this.full && !back) return false;
+    const taken = new Set([...this.clients.values()].map((c) => c.id)), held = new Set(this.seats.map((s) => s.id));
+    // ambil alih kursi bot dengan skor terendah; kursi yang sedang ditahan dipakai paling akhir
+    const id = back?.id ?? this.world.vehicles.filter((v) => !taken.has(v.id)).sort((a, b) => Number(held.has(a.id)) - Number(held.has(b.id)) || a.kills - b.kills)[0].id;
+    this.seats = this.seats.filter((s) => s.id !== id);
+    const client: Client = { ws, token: randomUUID(), id, name, queue: [], lastSeq: 0, ack: 0, last: emptyCmd(), nextDef: def, starved: 0 };
     this.clients.set(ws, client);
-    this.world.addPlayer(seat.id, name, def, false);
-    if (this.clients.size === 1) this.world.startMatch();
+    if (back) this.world.vehicles[id].isBot = false; // mobil, poin, dan darahnya dilanjutkan
+    else {
+      this.world.addPlayer(id, name, def, false);
+      if (this.clients.size === 1 && !this.seats.length) this.world.startMatch();
+    }
     this.emptyFor = 0;
-    this.sendTo(ws, { t: 'welcome', id: seat.id, code: this.code });
+    this.sendTo(ws, { t: 'welcome', id, code: this.code, token: client.token });
     this.roster();
     return true;
   }
 
-  leave(ws: WebSocket): void {
+  /** gone: pemain memang keluar. Kalau cuma putus, kursinya ditahan dulu. */
+  leave(ws: WebSocket, gone = false): void {
     const c = this.clients.get(ws);
     if (!c) return;
     this.clients.delete(ws);
     this.inputs[c.id] = null;
-    this.world.removePlayer(c.id);
-    this.world.fillBots(MAX_PLAYERS);
+    if (gone) this.vacate(c.id);
+    else {
+      this.world.vehicles[c.id].isBot = true;
+      this.seats.push({ id: c.id, token: c.token, left: HOLD });
+    }
     this.roster();
+  }
+  private vacate(id: number): void {
+    this.world.removePlayer(id);
+    this.world.fillBots(MAX_PLAYERS);
   }
 
   setDef(ws: WebSocket, def: number): void {
@@ -84,19 +106,29 @@ export class Room {
   step(): void {
     const w = this.world;
     for (const c of this.clients.values()) {
+      const v = w.vehicles[c.id];
       const next = c.queue.shift();
       if (next) {
         c.last = next.cmd;
         c.ack = next.seq;
         c.starved = 0;
-      } else if (++c.starved > 30) c.last = emptyCmd();
+        v.isBot = false;
+      } else if (++c.starved > 30) {
+        c.last = emptyCmd();
+        if (c.starved > 120) v.isBot = true; // tidak ada kabar 2 detik: bot menggantikan sementara
+      }
       this.inputs[c.id] = c.last;
-      const v = w.vehicles[c.id];
       if (v.defIdx !== c.nextDef && (!v.alive || w.phase === 0)) {
         v.setDef(c.nextDef);
         if (v.alive) v.spawn(v.p.x, v.p.z, v.q.yaw(), w.arena);
         this.roster();
       }
+    }
+    for (const s of this.seats) s.left -= DT;
+    for (const s of this.seats.filter((x) => x.left <= 0)) {
+      this.seats = this.seats.filter((x) => x !== s);
+      this.vacate(s.id);
+      this.roster();
     }
     w.step(this.inputs);
     if (w.phase === 2 && w.phaseT <= 0) w.startMatch();

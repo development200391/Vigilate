@@ -2,18 +2,20 @@ import type { InputCmd, SimEvent } from '../core/defs';
 import { MAX_PLAYERS, packAxis, WEAPONS } from '../core/defs';
 import { clamp, Q4, V3 } from '../core/math';
 import type { Vehicle } from '../core/vehicle';
+import { CIV_COUNT } from '../core/traffic';
 import type { World } from '../core/world';
 
 // Kontrol memakai JSON (jarang), gerakan memakai biner (30-60x per detik).
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 export const SNAP_EVERY = 2; // tiap 2 langkah simulasi = 30 Hz
 export const MAX_CMDS = 24;
 
 export type ClientMsg =
   | { t: 'create'; v: number; name: string; def: number; level: number }
-  | { t: 'join'; v: number; name: string; def: number; code: string }
+  | { t: 'join'; v: number; name: string; def: number; code: string; token?: string }
   | { t: 'quick'; v: number; name: string; def: number }
   | { t: 'def'; def: number }
+  | { t: 'bye' }
   | { t: 'ping'; n: number };
 
 export interface RosterEntry {
@@ -23,7 +25,7 @@ export interface RosterEntry {
   bot: boolean;
 }
 export type ServerMsg =
-  | { t: 'welcome'; id: number; code: string }
+  | { t: 'welcome'; id: number; code: string; token: string }
   | { t: 'roster'; players: RosterEntry[] }
   | { t: 'err'; msg: string }
   | { t: 'pong'; n: number };
@@ -113,6 +115,7 @@ export interface VehicleSnap {
   fwdSpeed: number;
   slip: number;
 }
+export interface CivSnap { id: number; kind: number; life: number; p: V3; q: Q4; vx: number; vz: number; steer: number }
 export interface Snapshot {
   tick: number;
   ack: number;
@@ -121,6 +124,7 @@ export interface Snapshot {
   winner: number;
   vehicles: VehicleSnap[];
   projectiles: { id: number; type: number; owner: number; p: V3; v: V3 }[];
+  civs: CivSnap[];
   props: Uint8Array;
   pickups: Uint8Array;
   events: SimEvent[];
@@ -164,7 +168,16 @@ export function encodeSnapshot(w: World, events: readonly SimEvent[]): Uint8Arra
     b.i16(p.p.x * 100); b.i16(p.p.y * 100); b.i16(p.p.z * 100);
     b.i16(p.v.x * 200); b.i16(p.v.y * 200); b.i16(p.v.z * 200);
   }
-  b.u8(w.propAlive.length);
+  const civ = w.traffic.list.filter((c) => c.on);
+  b.u8(civ.length);
+  for (const c of civ) {
+    const v = c.v;
+    b.u8(c.id | (c.kind << 4)); b.u8(c.life);
+    b.i16(v.p.x * 100); b.i16(v.p.y * 100); b.i16(v.p.z * 100);
+    b.i16(v.q.x * 32767); b.i16(v.q.y * 32767); b.i16(v.q.z * 32767); b.i16(v.q.w * 32767);
+    b.i8(clamp(Math.round(v.v.x * 3), -127, 127)); b.i8(clamp(Math.round(v.v.z * 3), -127, 127)); b.i8(packAxis(v.steer));
+  }
+  b.u16(w.propAlive.length);
   for (let i = 0; i < w.propAlive.length; i += 8) {
     let m = 0;
     for (let k = 0; k < 8; k++) if (w.propAlive[i + k]) m |= 1 << k;
@@ -222,7 +235,18 @@ export function decodeSnapshot(buf: ArrayBuffer, offset = 0, length = buf.byteLe
       v: new V3(r.i16() / 200, r.i16() / 200, r.i16() / 200),
     });
   }
-  const nProps = r.u8();
+  const civs: CivSnap[] = [];
+  const nc = Math.min(r.u8(), CIV_COUNT);
+  for (let i = 0; i < nc; i++) {
+    const k = r.u8();
+    civs.push({
+      id: k & 15, kind: k >> 4, life: r.u8(),
+      p: new V3(r.i16() / 100, r.i16() / 100, r.i16() / 100),
+      q: new Q4().set(r.i16() / 32767, r.i16() / 32767, r.i16() / 32767, r.i16() / 32767).norm(),
+      vx: r.i8() / 3, vz: r.i8() / 3, steer: r.i8() / 127,
+    });
+  }
+  const nProps = r.u16();
   const props = new Uint8Array(nProps);
   for (let i = 0; i < nProps; i += 8) {
     const m = r.u8();
@@ -239,7 +263,7 @@ export function decodeSnapshot(buf: ArrayBuffer, offset = 0, length = buf.byteLe
       x2: r.i16() / 100, y2: r.i16() / 100, z2: r.i16() / 100,
     });
   }
-  return { tick, ack, phase, phaseT, winner: win === 255 ? -1 : win, vehicles, projectiles, props, pickups, events };
+  return { tick, ack, phase, phaseT, winner: win === 255 ? -1 : win, vehicles, projectiles, civs, props, pickups, events };
 }
 
 /** Salin keadaan non-gerak dari snapshot ke kendaraan lokal. */

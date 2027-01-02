@@ -188,7 +188,7 @@ export const quantize = (c: InputCmd): InputCmd => ({
 export const EV = {
   shot: 0, launch: 1, explode: 2, hit: 3, kill: 4, pickup: 5, smash: 6, telolet: 7,
   respawn: 8, land: 9, clang: 10, special: 11, horn: 12, empty: 13, start: 14, end: 15,
-  scrap: 16, wave: 17, fling: 18,
+  scrap: 16, wave: 17, fling: 18, civ: 19,
 } as const;
 
 /** Kejadian dari simulasi untuk efek, suara, dan HUD. Arti a/b/v tergantung jenis. */

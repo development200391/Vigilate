@@ -13,7 +13,7 @@ export const PRICE = [120, 300, 650] as const;
 export const MAX_LEVEL = PRICE.length;
 
 export interface Stats {
-  kills: number; matches: number; wins: number; winsHard: number; ram: number; boom: number; jurus: number; scrap: number; bosses: number; wave: number;
+  kills: number; matches: number; wins: number; winsHard: number; ram: number; boom: number; jurus: number; scrap: number; bosses: number; wave: number; lapak: number; box: number;
 }
 export interface Save { v: 1; scrap: number; kits: Record<string, Kit>; done: string[]; stats: Stats }
 
@@ -24,9 +24,11 @@ export const CHALLENGES: readonly Challenge[] = [
   { id: 'setoran', name: 'Setoran penuh', what: 'Menang 1 kali', stat: 'wins', goal: 1, prize: 150 },
   { id: 'banting', name: 'Tahan banting', what: 'Capai gelombang 5 di Bertahan', stat: 'wave', goal: 5, prize: 150, unlock: 5 },
   { id: 'seruduk', name: 'Tukang seruduk', what: 'Hancurkan 8 musuh dengan menabrak', stat: 'ram', goal: 8, prize: 200 },
-  { id: 'rokok', name: 'Dilarang merokok', what: 'Hancurkan 5 musuh lewat pompa atau drum', stat: 'boom', goal: 5, prize: 200 },
+  { id: 'rokok', name: 'Dilarang merokok', what: 'Hancurkan 5 musuh lewat pompa, drum, atau tangki', stat: 'boom', goal: 5, prize: 200 },
+  { id: 'gantirugi', name: 'Ganti rugi', what: 'Tabrak 25 lapak, warung, atau gerobak', stat: 'lapak', goal: 25, prize: 150 },
   { id: 'langganan', name: 'Langganan juara', what: 'Menang 3 kali', stat: 'wins', goal: 3, prize: 250, unlock: 6 },
   { id: 'pamungkas', name: 'Jurus pamungkas', what: 'Hancurkan 20 musuh dengan jurus', stat: 'jurus', goal: 20, prize: 250 },
+  { id: 'bajak', name: 'Paket nyasar', what: 'Jebol 6 mobil box', stat: 'box', goal: 6, prize: 250 },
   { id: 'pemulung', name: 'Raja pemulung', what: 'Pungut 800 rongsokan di jalan', stat: 'scrap', goal: 800, prize: 300 },
   { id: 'bos', name: 'Pembasmi juragan', what: 'Kalahkan 3 bos di Bertahan', stat: 'bosses', goal: 3, prize: 400 },
   { id: 'begadang', name: 'Begadang', what: 'Capai gelombang 10 di Bertahan', stat: 'wave', goal: 10, prize: 500 },
@@ -35,7 +37,7 @@ export const CHALLENGES: readonly Challenge[] = [
 ];
 
 const KEY = 'vigilate-simpan';
-const fresh = (): Save => ({ v: 1, scrap: 0, kits: {}, done: [], stats: { kills: 0, matches: 0, wins: 0, winsHard: 0, ram: 0, boom: 0, jurus: 0, scrap: 0, bosses: 0, wave: 0 } });
+const fresh = (): Save => ({ v: 1, scrap: 0, kits: {}, done: [], stats: { kills: 0, matches: 0, wins: 0, winsHard: 0, ram: 0, boom: 0, jurus: 0, scrap: 0, bosses: 0, wave: 0, lapak: 0, box: 0 } });
 const int = (v: unknown, max = 1e7): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, Math.floor(v))) : 0);
 
 /** Baca simpanan apa pun bentuknya; yang rusak diabaikan, yang benar dipertahankan. */
@@ -96,6 +98,8 @@ export class Progress {
     else if (cause === CAUSE.special) this.bump('jurus', 1);
     if (boss) this.bump('bosses', 1);
   }
+  lapak(): void { this.bump('lapak', 1); }
+  box(): void { this.bump('box', 1); }
   wave(n: number): void { if (n > this.save.stats.wave) this.bump('wave', n - this.save.stats.wave); }
 
   private bump(k: keyof Stats, n: number): void {

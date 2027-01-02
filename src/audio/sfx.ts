@@ -1,5 +1,6 @@
 import type { SimEvent } from '../core/defs';
 import { EV, PROJ, VEHICLES } from '../core/defs';
+import { CIV_EV } from '../core/traffic';
 import type { World } from '../core/world';
 import type { Pose } from '../net/session';
 
@@ -13,6 +14,7 @@ export class Sfx {
   private engines = new Map<number, { o1: OscillatorNode; o2: OscillatorNode; f: BiquadFilterNode; g: GainNode; pan: StereoPannerNode }>();
   private skid: { g: GainNode } | null = null;
   private lastShot = 0;
+  private lastTink = 0;
   private volume = 0.8;
   private lx = 0;
   private lz = 0;
@@ -119,6 +121,33 @@ export class Sfx {
     else [392, 370, 349, 311].forEach((f, i) => this.tone('triangle', f, f * 0.98, 0.26, 0.25, 0, i * 0.2));
   }
 
+  /** Seruan warga yang menghindar: 0 teriak kaget, 1 mengomel, 2 ayam. Suara dibentuk dari dua formant. */
+  yell(x: number, z: number, kind: 0 | 1 | 2): void {
+    const c = this.ctx;
+    if (!c || c.state !== 'running') return;
+    const { v, p } = this.place(x, z, 42);
+    if (v < 0.05) return;
+    if (kind === 2) { for (let i = 0; i < 4; i++) this.tone('sawtooth', 900 + Math.random() * 300, 620, 0.06, 0.07 * v, p, i * 0.09, 0.005); return; }
+    const t = c.currentTime, pitch = (Math.random() < 0.5 ? 165 : 270) * (0.9 + Math.random() * 0.25), syl = kind === 0 ? 1 : 2;
+    for (let i = 0; i < syl; i++) {
+      const at = t + i * 0.19, d = kind === 0 ? 0.34 : 0.15, o = c.createOscillator(), g = c.createGain(), pan = c.createStereoPanner();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(pitch * (kind === 0 ? 1.15 : 1.05), at);
+      o.frequency.linearRampToValueAtTime(pitch * (kind === 0 ? 1.7 : 0.9), at + d * 0.4);
+      o.frequency.linearRampToValueAtTime(pitch * 0.85, at + d);
+      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.5 * v, at + 0.025); g.gain.setTargetAtTime(0, at + d * 0.6, d * 0.18);
+      for (const [f0, f1, q, k] of kind === 0 ? [[420, 820, 7, 0.8], [900, 1250, 9, 0.45]] : [[520, 400, 7, 0.8], [1000, 820, 9, 0.35]]) {
+        const f = c.createBiquadFilter(), a = c.createGain();
+        f.type = 'bandpass'; f.Q.value = q; a.gain.value = k;
+        f.frequency.setValueAtTime(f0, at); f.frequency.linearRampToValueAtTime(f1, at + d * 0.6);
+        o.connect(f).connect(a).connect(g);
+      }
+      pan.pan.value = p;
+      g.connect(pan).connect(this.master);
+      o.start(at); o.stop(at + d + 0.25);
+    }
+  }
+
   handle(e: SimEvent, localId: number): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
@@ -181,6 +210,14 @@ export class Sfx {
         for (const q of [f, f * 1.26]) this.tone('sawtooth', q, q, 0.34, 0.13 * v, p, 0, 0.02);
         break;
       }
+      case EV.civ:
+        if (e.b === CIV_EV.horn) {
+          // klakson warga: motor cempreng dobel, truk berat panjang
+          const k = Math.round(e.v), f = [460, 510, 690, 380, 250][k] ?? 440, twice = k === 2 || k === 1;
+          for (let i = 0; i < (twice ? 2 : 1); i++) for (const q of [f, f * 1.19]) this.tone('square', q, q, twice ? 0.1 : 0.38, 0.07 * v, p, i * 0.17, 0.008);
+        } else if (e.b === CIV_EV.hit) { if (now - this.lastTink > 0.06) { this.lastTink = now; this.burst(0.08, 2600 * r, 900, Math.min(0.35, 0.08 + e.v * 0.02) * v, p, 'bandpass', 2.5); } }
+        else { this.burst(0.35, 2200 * r, 300, 0.6 * v, p, 'bandpass', 1); this.tone('triangle', 300 * r, 90, 0.2, 0.35 * v, p); }
+        break;
       case EV.telolet: {
         // melodi klakson karangan sendiri
         const seq = [587, 740, 880, 740, 587, 880, 988, 740];

@@ -21,6 +21,13 @@
 | Sawah | Terasering bergelombang | Lambat dibidik, susah ngebut |
 | Kali dan proyek | 3 jembatan, 2 ramp lompat | Titik sempit untuk ranjau |
 
+## Jalanan hidup
+
+- **Lalu lintas (10 kendaraan)** bagian dari simulasi, jadi sama di semua pemain online. Selama aman mereka ikut rel jalan: lajur kiri, bundaran searah jarum jam, pelan di tikungan, jaga jarak, menyalip kalau lama terhalang. Begitu ditabrak mereka pindah ke fisika penuh, lalu kembali ke jalur kalau masih layak.
+- **Isinya jadi pilihan taktis:** mobil box menjatuhkan lima rongsokan, truk tangki meledak setara pompa bensin sambil berjalan.
+- **Lapak, warung, motor parkir, pagar, kursi, jemuran** pecah jadi potongan yang bisa ditendang. Setelah 40-60 detik dibangun lagi, asal tidak ada yang parkir di situ.
+- **Warga hanya ada di tampilan** dan tidak bisa terluka. Mereka membaca arah laju mobil, melompat ke samping sebelum kena, lalu lari. Pengemudi mobil warga selalu melompat keluar sebelum mobilnya meledak. Ini aturan tetap: jangan dibuat bisa ditabrak.
+
 ## Mode Bertahan
 
 Gelombang 1 berisi 3 musuh lemah, dua sekaligus. Jumlah, darah, dan kerusakannya naik pelan; mulai gelombang 4 kendaraan rahasia ikut muncul sebagai pancingan. Tiap 5 gelombang ada bos 1,3 kali lebih besar. Di antara gelombang ada jeda 7 detik: bodi pulih 45%, peluru ditambah, dan mengalahkan bos mengembalikan satu nyawa.

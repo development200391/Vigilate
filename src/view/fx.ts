@@ -230,6 +230,11 @@ export class Fx {
     if (on(9)) this.sparks(x, y + 0.4, z, 2, 2.2, 0, 3);
   }
 
+  /** Bulu ayam beterbangan. */
+  feathers(x: number, y: number, z: number, n: number): void {
+    for (let k = 0; k < this.n(n); k++) this.spawn({ x: x + this.r(-0.3, 0.3), y: y + this.r(0, 0.4), z: z + this.r(-0.3, 0.3), vx: this.r(-2, 2), vy: this.r(1.5, 4), vz: this.r(-2, 2), drag: 2.6, grav: 1.6, s0: 0.2, s1: 0.14, life: 1.3, c0: k & 1 ? 0xf4efe0 : 0xb3441c, a: 0.95, tile: TILE.streak, rot: this.r(0, 6), vr: this.r(-5, 5) });
+  }
+
   private normal(x: number, z: number): { ax: number; ay: number; az: number } {
     const e = 1, a = this.arena;
     return { ax: a.terrain(x - e, z) - a.terrain(x + e, z), ay: 2 * e, az: a.terrain(x, z - e) - a.terrain(x, z + e) };
@@ -271,12 +276,15 @@ export class Fx {
     } else if (e.t === EV.smash) {
       const p = this.arena.props[e.a | (e.b << 8)];
       if (!p) return;
-      const cols: Record<string, number[]> = { stall: [0xd7263d, 0xa8743e, 0xffc914, 0x86b84a], warung: [0x9a6a3c, 0x1f4e9e, 0xd9b06a], cart: [0x17a05e, 0xf4efe0, 0x1f6fd1], pole: [0xa9a59c, 0x5f4026], palm: [0x6da33c, 0x8c6d47], cone: [0xff6a1a, 0xffffff], drum: [0xd7263d], pump: [0xf0f2f4, 0xd7263d] };
-      const list = cols[p.kind] ?? [0x8a8a90], big = p.kind === 'stall' || p.kind === 'warung', n = this.n(big ? 30 : 11);
+      const cols: Record<string, number[]> = { stall: [0xd7263d, 0xa8743e, 0xffc914, 0x86b84a], warung: [0x9a6a3c, 0x1f4e9e, 0xd9b06a], cart: [0x17a05e, 0xf4efe0, 0x1f6fd1], pole: [0xa9a59c, 0x5f4026], palm: [0x6da33c, 0x8c6d47], cone: [0xff6a1a, 0xffffff], motor: [0xc8202f, 0x24262b, 0xc9ccd2], pagar: [0xd6b45a, 0xb8953f], kursi: [0xd7263d, 0x1f6fd1, 0xf4f4f0], tong: [0x17855a, 0x8a8a90, 0xe9e6dc], jemuran: [0xf4f4f0, 0xd7263d, 0x1f6fd1], umbul: [0xd7263d, 0xffc914], drum: [0xd7263d], pump: [0xf0f2f4, 0xd7263d] };
+      const list = cols[p.kind] ?? [0x8a8a90], big = p.kind === 'stall' || p.kind === 'warung', n = this.n(big ? 16 : 8);
       for (let k = 0; k < n; k++) this.debris(e.x + this.r(-p.hx, p.hx), e.y + this.r(0, 1.6), e.z + this.r(-p.hz, p.hz), list[k % list.length], 5 + e.v * 0.3, e.x2 * 0.45, e.z2 * 0.45);
       for (let k = 0; k < this.n(big ? 12 : 5); k++) this.spray.emit('dust', e.x + this.r(-1, 1) * p.hx, e.y, e.z + this.r(-1, 1) * p.hz, e.x2 * 0.3 + this.r(-2, 2), 1.6, e.z2 * 0.3 + this.r(-2, 2), { size: 1.4 });
       if (big) for (let k = 0; k < this.n(26); k++) this.spray.emit('mud', e.x + this.r(-2, 2), e.y + 0.6, e.z + this.r(-1, 1), e.x2 * 0.5 + this.r(-4, 4), this.r(3, 9), e.z2 * 0.5 + this.r(-4, 4), { color: list[2] ?? list[0], size: 1.5 });
       this.trauma = Math.max(this.trauma, near * near * 0.28);
+    } else if (e.t === EV.civ) {
+      if (e.b === 1) this.sparks(e.x, e.y, e.z, this.n(3 + e.v * 0.4), 4, (e.x2 - e.x) * 0.5, 1, (e.z2 - e.z) * 0.5);
+      else if (e.b === 0 && Math.round(e.v) % 8 === 2) { this.sparks(e.x, e.y, e.z, this.n(14), 6, e.x2 * 0.4, 2, e.z2 * 0.4); for (let k = 0; k < this.n(8); k++) this.spray.emit('dust', e.x + this.r(-1, 1), e.y - 0.4, e.z + this.r(-1, 1), e.x2 * 0.3 + this.r(-2, 2), 1.4, e.z2 * 0.3 + this.r(-2, 2), { size: 1.3 }); }
     } else if (e.t === EV.telolet) {
       for (let k = 0; k < 4; k++) this.spawn({ x: e.x, y: e.y - 0.6, z: e.z, mode: 2, tile: TILE.ring, s0: 3, s1: e.v * 2, life: 0.55, c0: k & 1 ? 0xffc914 : 0xffffff, add: 1, hot: 3, a: 0.9, delay: k * 0.09 });
       for (let k = 0; k < 14; k++) { const a = (k / 14) * 6.28; this.spawn({ x: e.x, y: e.y + 2, z: e.z, vx: Math.sin(a) * 15, vy: this.r(2, 6), vz: Math.cos(a) * 15, drag: 1.5, grav: 3, s0: 1.3, s1: 0.8, life: 1.1, c0: [0xffc914, 0xff5a8a, 0x6de0ff][k % 3], tile: TILE.note, add: 0.8, hot: 2, rot: this.r(-0.4, 0.4), vr: this.r(-2, 2) }); }

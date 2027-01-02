@@ -16,32 +16,32 @@ export const LIVERIES: readonly (readonly Livery[])[] = [
   [{ body: 0xff5a8a, second: 0xffc914, accent: 0x28a7e0 }, { body: 0x28a7e0, second: 0xff7a1a, accent: 0xffffff }, { body: 0x6fc23a, second: 0xd7263d, accent: 0xffc914 }],
 ];
 
-const DARK = 0x1a1a20;
-const TYRE = 0x25252b;
-const GLASS = 0x36566b;
-const CHROME = 0xc9ccd2;
+export const DARK = 0x1a1a20;
+export const TYRE = 0x25252b;
+export const GLASS = 0x36566b;
+export const CHROME = 0xc9ccd2;
 const BAMBOO = 0xd6b45a;
 type P = readonly [number, number, number];
 
-const pane = (m: MeshBuf, a: P, b: P, c: P, d: P, color = GLASS): void => m.quad(a, b, c, d, color, { shade: [0.55, 0.7, 1.75, 1.35] });
+export const pane = (m: MeshBuf, a: P, b: P, c: P, d: P, color = GLASS): void => m.quad(a, b, c, d, color, { shade: [0.55, 0.7, 1.75, 1.35] });
 
 /** Kaca samping di kedua sisi, sedikit di luar bodi. */
-function sideGlass(m: MeshBuf, x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, rakeF = 0): void {
+export function sideGlass(m: MeshBuf, x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, rakeF = 0): void {
   pane(m, [x0, y0, z1], [x0, y0, z0], [x1, y1, z0], [x1, y1, z1 - rakeF]);
   pane(m, [-x0, y0, z0], [-x0, y0, z1], [-x1, y1, z1 - rakeF], [-x1, y1, z0]);
 }
 /** Garis warna tipis di samping. */
-function sideStripe(m: MeshBuf, x: number, z0: number, z1: number, y0: number, y1: number, color: number, slant = 0): void {
+export function sideStripe(m: MeshBuf, x: number, z0: number, z1: number, y0: number, y1: number, color: number, slant = 0): void {
   m.quad([x, y0, z1], [x, y0, z0], [x, y1, z0 + slant], [x, y1, z1 + slant], color, { tex: 'paint' });
   m.quad([-x, y0, z0], [-x, y0, z1], [-x, y1, z1 + slant], [-x, y1, z0 + slant], color, { tex: 'paint' });
 }
-function lamps(m: MeshBuf, x: number, y: number, z: number, w: number, h: number, front: boolean): void {
+export function lamps(m: MeshBuf, x: number, y: number, z: number, w: number, h: number, front: boolean): void {
   for (const s of [-1, 1]) {
     m.box(x * s, y, z, w * 1.25, h * 1.25, 0.06, front ? CHROME : DARK, { ao: 1 });
     m.box(x * s, y, z + (front ? 0.05 : -0.05), w, h, 0.05, front ? 0xfff3c4 : 0xe0263a, { ao: 1 });
   }
 }
-function arches(m: MeshBuf, d: VehicleDef, x: number): void {
+export function arches(m: MeshBuf, d: VehicleDef, x: number): void {
   const R = d.wheelR;
   for (const z of [d.wheelF, d.wheelB])
     for (const s of [-1, 1]) {
@@ -57,7 +57,7 @@ function arches(m: MeshBuf, d: VehicleDef, x: number): void {
     }
 }
 /** Pelat pintu yang bisa copot, dengan rongga gelap di baliknya. side +1 = kiri (+x). */
-function door(m: MeshBuf, name: string, side: 1 | -1, x: number, z0: number, z1: number, y0: number, y1: number, color: number): void {
+export function door(m: MeshBuf, name: string, side: 1 | -1, x: number, z0: number, z1: number, y0: number, y1: number, color: number): void {
   const X = (x + 0.006) * side, cz = (z0 + z1) / 2, cy = (y0 + y1) / 2, i = 0.05;
   const a: P = [X, y0 + i, z1 - i], b: P = [X, y0 + i, z0 + i], c: P = [X, y1 - i, z0 + i], e: P = [X, y1 - i, z1 - i];
   if (side > 0) m.quad(a, b, c, e, 0x101014); else m.quad(b, a, e, c, 0x101014);
@@ -67,7 +67,7 @@ function door(m: MeshBuf, name: string, side: 1 | -1, x: number, z0: number, z1:
   });
 }
 /** Kap mesin di atas moncong: [y, z] belakang ke depan. */
-function hood(m: MeshBuf, w: number, yb: number, zb: number, yf: number, zf: number, color: number): void {
+export function hood(m: MeshBuf, w: number, yb: number, zb: number, yf: number, zf: number, color: number): void {
   const l = Math.hypot(zf - zb, yf - yb), ny = (zf - zb) / l, nz = -(yf - yb) / l;
   const q = (o: number, k: number): [P, P, P, P] => [[-w + k, yf + ny * o, zf + nz * o - k], [w - k, yf + ny * o, zf + nz * o - k], [w - k, yb + ny * o, zb + nz * o + k], [-w + k, yb + ny * o, zb + nz * o + k]];
   m.quad(...q(0.008, 0.04), 0x101014);
@@ -324,7 +324,7 @@ function pikap(m: MeshBuf, d: VehicleDef, c: Livery): void {
 }
 
 /** Ayam jago kecil; dipakai di kandang dan sebagai proyektil. */
-function rooster(m: MeshBuf, x: number, y: number, z: number, s: number, yaw: number, legs = true): void {
+export function rooster(m: MeshBuf, x: number, y: number, z: number, s: number, yaw: number, legs = true): void {
   m.push(x, y, z, yaw, 0, 0, s);
   m.ball(0, 0.3, 0, 0.2, 0xb3441c, { seg: 7, sy: 0.95 });
   m.ball(0, 0.36, -0.12, 0.15, 0x7a2412, { seg: 6 });
@@ -446,7 +446,7 @@ function odong(m: MeshBuf, d: VehicleDef, c: Livery): void {
 }
 
 /** Kolong: gardan, as roda, tangki, dan knalpot. Baru kelihatan saat mobil terbalik. */
-function under(m: MeshBuf, d: VehicleDef): void {
+export function under(m: MeshBuf, d: VehicleDef): void {
   const y = d.wheelR * 0.95, w = d.hw * 1.7, x = d.hw;
   for (const z of [d.wheelF, d.wheelB]) { m.cyl(0, y, z, 0.07, 0.07, w, 6, 0x3b3f46, { axis: 'x' }); m.ball(0, y, z, 0.16, 0x565b64, { seg: 6 }); }
   m.cyl(0, y, (d.wheelF + d.wheelB) / 2, 0.05, 0.05, d.wheelF - d.wheelB, 6, 0x6a6e76, { axis: 'z' });

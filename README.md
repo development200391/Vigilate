@@ -136,6 +136,26 @@ npx playwright install chromium && npm test   # main sungguhan di layar PC dan H
 - APK dan EXE. Sekarang dibuka lewat browser; di HP bisa "Tambahkan ke layar utama".
 - Arena kedua dan kejadian besar di arena.
 
+## Dibuat dengan
+
+| Bagian | Teknologi |
+| --- | --- |
+| Bahasa | TypeScript, GLSL (shader), HTML, CSS |
+| Gambar 3D | three.js di atas WebGL2, dengan shader buatan sendiri |
+| Suara dan musik | Web Audio API, semuanya disintesis oleh kode |
+| Online | WebSocket, `ws` di Node.js, Durable Objects di Cloudflare Workers |
+| Build | Vite, Node.js |
+| Tes | Playwright, tsx |
+| Keamanan | GitLeaks |
+
+Kodenya ditulis bersama Claude, dengan skill yang tersimpan di `.claude/skills/`:
+
+| Skill | Untuk apa |
+| --- | --- |
+| [threejs-game-skills](https://github.com/majidmanzarpour/threejs-game-skills) (10 skill) | Panduan membuat game three.js: gameplay, grafis, efek, tampilan menu, pengujian |
+| [secret-scan-gitleaks](https://github.com/vchirrav/product-security-ai-skills) | Memindai kunci dan password sebelum push |
+| [find-skills](https://github.com/vercel-labs/skills) | Mencari skill lain |
+
 ## Lisensi pihak ketiga
 
 three.js, ws, qrcode-generator (MIT). Font Bungee dan Barlow Condensed (SIL Open Font License). Model, suara, musik, dan tekstur dibuat dari kode di project ini.

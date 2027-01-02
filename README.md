@@ -16,20 +16,23 @@ Klik dua kali **`Main Vigilate.bat`**. Browser terbuka otomatis, dan jendela hit
 
 ## Main lewat internet
 
-Servernya perlu ditaruh di hosting Node.js. Repo ini sudah siap untuk Render (ada paket gratisnya):
+Gamenya dipasang di Cloudflare Workers: gratis, tanpa kartu, dan servernya tidak perlu dibangunkan.
 
-1. Push repo ini ke GitHub, lalu buat akun di [render.com](https://render.com) dan sambungkan GitHub-nya.
-2. Pilih **New > Blueprint**, pilih repo ini, lalu setujui. Isinya dibaca dari `render.yaml`.
-3. Kalau diminta kartu, pakai **New > Web Service** saja: Runtime *Node*, Region *Singapore*, Build Command `echo ok`, Start Command `node dist-server/server.mjs`, Instance Type *Free*.
-4. Buka alamat `https://....onrender.com` yang muncul. Itu sudah gamenya, bisa dibuka dari HP mana pun.
+1. Buat akun di [dash.cloudflare.com/sign-up](https://dash.cloudflare.com/sign-up), lalu klik link verifikasi di email.
+2. Klik dua kali **`Pasang di Internet.bat`**. Pertama kali, browser terbuka: masuk lalu klik *Allow*.
+3. Kalau ditanya nama untuk alamat `workers.dev`, isi nama bebas.
+4. Alamat yang berakhiran `.workers.dev` adalah link gamenya. Bisa dibuka dari HP mana pun.
+
+Ada versi baru? Jalankan file yang sama lagi. Yang dikirim adalah isi `dist/` dan `server/` di folder ini, jadi setelah mengubah kode jalankan `npm run build` dulu.
 
 - **Ajak teman:** bikin room, tekan jeda, lalu *Ajak teman*. Linknya langsung membuka room itu.
 - Room yang dibuat sendiri hanya bisa dimasuki lewat kode atau link. *Main cepat* hanya mempertemukan orang yang sama-sama menekan *Main cepat*.
 - Sinyal putus? Game menyambung lagi sendiri. Mobilmu dijalankan bot, dan kursi serta poinmu ditahan 45 detik.
-- Paket gratis tidur setelah 15 menit sepi; pembukaan pertama sesudahnya perlu sekitar satu menit.
+- Jatah gratis cukup untuk sekitar 26 jam main per pemain per hari (berempat: 6 jam lebih). Kalau habis, online berhenti dulu dan kembali besoknya jam 7 pagi WIB.
 - Main online memakai kira-kira 70 MB per jam per pemain.
-- Hosting lain: pakai `Dockerfile`, atau jalankan `node dist-server/server.mjs` dengan variabel `PORT`. `MAX_ROOMS` membatasi jumlah room.
-- Setelah mengubah kode, jalankan `npm run build` sebelum push, karena yang dijalankan hosting adalah `dist/` dan `dist-server/`.
+- Cek server yang sudah terpasang: `npx tsx tools/onlinetest.ts https://alamatmu.workers.dev`
+
+**Hosting lain.** Server PC (`node dist-server/server.mjs`) jalan di hosting Node.js mana pun lewat variabel `PORT` dan `MAX_ROOMS`. Ada `Dockerfile`, dan `render.yaml` untuk Render (Render bisa meminta kartu walau paketnya gratis).
 
 ## Kontrol
 
@@ -104,7 +107,8 @@ npm run build      # perbarui dist/ dan dist-server/ yang dipakai file .bat
 | Arah dan warna matahari | `src/gfx/sky.ts` |
 | Kecerdasan bot | `src/core/bot.ts` |
 | Tampilan menu dan HUD | `src/ui/` |
-| Server online | `server/` |
+| Aturan room online | `server/lobby.ts`, `server/room.ts` |
+| Server di PC dan di Cloudflare | `server/app.ts`, `server/cloudflare.ts`, `wrangler.jsonc` |
 
 `src/core` tidak menyentuh browser sama sekali. Kode yang sama dipakai di HP, di PC, dan di server, jadi aturan mainnya selalu sama.
 

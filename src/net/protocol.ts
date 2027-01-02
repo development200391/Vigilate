@@ -25,7 +25,7 @@ export interface RosterEntry {
   bot: boolean;
 }
 export type ServerMsg =
-  | { t: 'welcome'; id: number; code: string; token: string }
+  | { t: 'welcome'; id: number; code: string; token: string; batch?: number }
   | { t: 'roster'; players: RosterEntry[] }
   | { t: 'err'; msg: string }
   | { t: 'pong'; n: number };

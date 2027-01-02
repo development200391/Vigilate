@@ -6,7 +6,6 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
 import { gzipSync } from "node:zlib";
-import { randomUUID } from "node:crypto";
 // \0rolldown/runtime.js
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -3734,6 +3733,424 @@ require_sender();
 require_subprotocol();
 require_websocket();
 var import_websocket_server = /* @__PURE__ */ __toESM(require_websocket_server(), 1);
+// src/core/defs.ts
+var DT = 1 / 60;
+var RULES = {
+	gravity: 20,
+	countdown: 3.5,
+	matchTime: 300,
+	killGoal: 10,
+	endTime: 12,
+	respawn: 3,
+	spawnShield: 2.5,
+	gunRange: 75,
+	gunDamage: 1.7,
+	gunInterval: .1,
+	gunCone: .24,
+	gunHeat: .042,
+	gunCool: .24,
+	pickupRespawn: 12,
+	repair: 35,
+	specialPerSec: 3.2,
+	specialPerDamage: .7,
+	turboDrain: 30,
+	turboRegen: 11
+};
+var WEAPON = {
+	rocket: 0,
+	homing: 1,
+	mine: 2
+};
+var WEAPONS = [
+	{
+		name: "Roket petasan",
+		short: "Roket",
+		pickup: 5,
+		max: 15,
+		start: 3,
+		cooldown: .45
+	},
+	{
+		name: "Petasan kejar",
+		short: "Kejar",
+		pickup: 3,
+		max: 9,
+		start: 1,
+		cooldown: .7
+	},
+	{
+		name: "Tabung melon",
+		short: "Ranjau",
+		pickup: 3,
+		max: 9,
+		start: 1,
+		cooldown: .6
+	}
+];
+var PICKUP = {
+	rocket: 0,
+	homing: 1,
+	mine: 2,
+	repair: 3,
+	turbo: 4
+};
+var PROJ = {
+	rocket: 0,
+	homing: 1,
+	mine: 2,
+	tire: 3,
+	barrel: 4,
+	durian: 5,
+	smoke: 6,
+	scrap: 7,
+	rooster: 8
+};
+/** Penyebab hancurnya kendaraan; dikirim di EV.kill untuk teks dan tantangan. */
+var CAUSE = {
+	none: 0,
+	gun: 1,
+	ram: 2,
+	rocket: 3,
+	homing: 4,
+	mine: 5,
+	special: 6,
+	boom: 7,
+	crash: 8
+};
+var VEHICLES = [
+	{
+		name: "Angkot",
+		driver: "Bang Jali",
+		blurb: "Serba bisa. Ngetem di mana saja, nyerang dari mana saja.",
+		special: "tire",
+		specialName: "Ban serep",
+		specialHint: "Ban menggelinding mengejar musuh",
+		mass: 1.5,
+		hp: 123,
+		accel: 19,
+		maxSpeed: 31,
+		turn: 2.35,
+		grip: 6.5,
+		hw: .95,
+		hh: .95,
+		hl: 2.1,
+		ride: 1.05,
+		wheelR: .38,
+		wheelX: .82,
+		wheelF: 1.3,
+		wheelB: -1.3,
+		pitch: 1,
+		stats: {
+			speed: 3,
+			armor: 3,
+			power: 3
+		}
+	},
+	{
+		name: "Bajaj",
+		driver: "Mpok Siti",
+		blurb: "Kecil dan lincah. Beloknya cuma dia dan Tuhan yang tahu.",
+		special: "smoke",
+		specialName: "Asap knalpot",
+		specialHint: "Jejak asap yang melukai dan memperlambat",
+		mass: .8,
+		hp: 114,
+		accel: 25,
+		maxSpeed: 36,
+		turn: 3,
+		grip: 7.5,
+		hw: .72,
+		hh: .88,
+		hl: 1.4,
+		ride: .98,
+		wheelR: .3,
+		wheelX: .6,
+		wheelF: .95,
+		wheelB: -.85,
+		pitch: 1.55,
+		stats: {
+			speed: 5,
+			armor: 1,
+			power: 3
+		}
+	},
+	{
+		name: "Truk oleng",
+		driver: "Cak Ndut",
+		blurb: "Berat dan bandel. Muatannya sering jatuh ke muka orang.",
+		special: "barrels",
+		specialName: "Muatan tumpah",
+		specialHint: "Menjatuhkan drum peledak ke belakang",
+		mass: 3.1,
+		hp: 134,
+		accel: 15,
+		maxSpeed: 27.5,
+		turn: 1.95,
+		grip: 5.2,
+		hw: 1.25,
+		hh: 1.45,
+		hl: 3.5,
+		ride: 1.5,
+		wheelR: .52,
+		wheelX: 1.06,
+		wheelF: 2.25,
+		wheelB: -2,
+		pitch: .68,
+		stats: {
+			speed: 2,
+			armor: 4,
+			power: 5
+		}
+	},
+	{
+		name: "Bus malam",
+		driver: "Uda Rizal",
+		blurb: "Raja jalur lintas. Sekali klakson, satu kampung minggir.",
+		special: "telolet",
+		specialName: "Klakson telolet",
+		specialHint: "Gelombang suara yang melempar musuh di sekitar",
+		mass: 3.6,
+		hp: 133,
+		accel: 14,
+		maxSpeed: 29,
+		turn: 1.75,
+		grip: 5.6,
+		hw: 1.3,
+		hh: 1.5,
+		hl: 4.5,
+		ride: 1.55,
+		wheelR: .52,
+		wheelX: 1.1,
+		wheelF: 3,
+		wheelB: -2.6,
+		pitch: .6,
+		stats: {
+			speed: 2,
+			armor: 5,
+			power: 3
+		}
+	},
+	{
+		name: "Pikap sayur",
+		driver: "Kang Dadang",
+		blurb: "Berangkat subuh bawa durian, pulang bawa kemenangan.",
+		special: "durian",
+		specialName: "Hujan durian",
+		specialHint: "Lima durian jatuh di sekitar target",
+		mass: 1.8,
+		hp: 143,
+		accel: 20,
+		maxSpeed: 32.5,
+		turn: 2.25,
+		grip: 5.9,
+		hw: .95,
+		hh: .9,
+		hl: 2.35,
+		ride: 1,
+		wheelR: .4,
+		wheelX: .84,
+		wheelF: 1.5,
+		wheelB: -1.4,
+		pitch: .9,
+		stats: {
+			speed: 4,
+			armor: 3,
+			power: 4
+		}
+	},
+	{
+		name: "Bentor",
+		driver: "Mbah Karto",
+		blurb: "Becak pakai mesin motor. Kandang ayamnya ikut dibawa perang.",
+		special: "rooster",
+		specialName: "Ayam jago",
+		specialHint: "Tiga ayam aduan mengejar musuh masing-masing",
+		mass: .95,
+		hp: 110,
+		accel: 24,
+		maxSpeed: 35,
+		turn: 2.8,
+		grip: 7,
+		hw: .78,
+		hh: .86,
+		hl: 1.7,
+		ride: .98,
+		wheelR: .38,
+		wheelX: .68,
+		wheelF: 1.05,
+		wheelB: -1.2,
+		pitch: 1.35,
+		stats: {
+			speed: 5,
+			armor: 2,
+			power: 4
+		}
+	},
+	{
+		name: "Odong-odong",
+		driver: "Teh Ninih",
+		blurb: "Lagunya bikin anak senang, putarannya bikin lawan muntah.",
+		special: "vortex",
+		specialName: "Komidi putar",
+		specialHint: "Menyedot musuh sekitar, memutar, lalu melempar",
+		mass: 2.3,
+		hp: 128,
+		accel: 17.5,
+		maxSpeed: 30,
+		turn: 2.1,
+		grip: 5.8,
+		hw: 1.08,
+		hh: 1.25,
+		hl: 2.7,
+		ride: 1.3,
+		wheelR: .42,
+		wheelX: .92,
+		wheelF: 1.75,
+		wheelB: -1.6,
+		pitch: .8,
+		stats: {
+			speed: 3,
+			armor: 4,
+			power: 5
+		}
+	}
+].map((d) => ({
+	...d,
+	dmg: 1,
+	charge: 1,
+	ammo: 0,
+	scale: 1
+}));
+var NO_KIT = {
+	engine: 0,
+	body: 0,
+	gun: 0,
+	jurus: 0
+};
+var KIT_STEP = {
+	accel: .06,
+	speed: .035,
+	hp: .1,
+	dmg: .08,
+	charge: .15,
+	ammo: 1
+};
+/** Turunan definisi kendaraan: hasil upgrade pemain, atau musuh yang dilemahkan, dikuatkan, dan dibesarkan. */
+function tune(d, o) {
+	const k = o.kit ?? NO_KIT, s = o.scale ?? 1;
+	return {
+		...d,
+		hp: Math.round(d.hp * (1 + k.body * KIT_STEP.hp) * (o.hp ?? 1)),
+		accel: d.accel * (1 + k.engine * KIT_STEP.accel),
+		maxSpeed: d.maxSpeed * (1 + k.engine * KIT_STEP.speed),
+		dmg: (1 + k.gun * KIT_STEP.dmg) * (o.dmg ?? 1),
+		charge: 1 + k.jurus * KIT_STEP.charge,
+		ammo: k.gun * KIT_STEP.ammo,
+		mass: d.mass * s * s,
+		hw: d.hw * s,
+		hh: d.hh * s,
+		hl: d.hl * s,
+		ride: d.ride * s,
+		wheelR: d.wheelR * s,
+		wheelX: d.wheelX * s,
+		wheelF: d.wheelF * s,
+		wheelB: d.wheelB * s,
+		scale: s
+	};
+}
+/** Aturan rongsokan dan mode Bertahan. */
+var SCRAP = {
+	value: 5,
+	drop: 4,
+	bossDrop: 10,
+	ttl: 18,
+	pull: 7
+};
+var WAVE = {
+	lives: 3,
+	first: 3,
+	rest: 7,
+	boss: 5,
+	maxFoes: 5,
+	respawn: 3
+};
+var BTN = {
+	gun: 1,
+	fire: 2,
+	special: 4,
+	turbo: 8,
+	handbrake: 16,
+	horn: 32
+};
+var emptyCmd = () => ({
+	steer: 0,
+	throttle: 0,
+	btn: 0,
+	weapon: 0
+});
+var packAxis = (v) => Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(1, v)) * 127) : 0;
+var EV = {
+	shot: 0,
+	launch: 1,
+	explode: 2,
+	hit: 3,
+	kill: 4,
+	pickup: 5,
+	smash: 6,
+	telolet: 7,
+	respawn: 8,
+	land: 9,
+	clang: 10,
+	special: 11,
+	horn: 12,
+	empty: 13,
+	start: 14,
+	end: 15,
+	scrap: 16,
+	wave: 17,
+	fling: 18,
+	civ: 19
+};
+var DIFFICULTY = [
+	{
+		name: "Santai",
+		aim: .16,
+		react: .9,
+		damage: .55,
+		fireRate: .45
+	},
+	{
+		name: "Jago",
+		aim: .09,
+		react: .5,
+		damage: .8,
+		fireRate: .75
+	},
+	{
+		name: "Ganas",
+		aim: .04,
+		react: .25,
+		damage: 1,
+		fireRate: 1
+	}
+];
+var BOT_NAMES = [
+	"Mas Bro",
+	"Pakde Kumis",
+	"Neng Ayu",
+	"Ucok",
+	"Daeng",
+	"Mbah Gas",
+	"Aa Gondrong",
+	"Cik Lela"
+];
+var BOSS_NAMES = [
+	"Juragan Truk",
+	"Raja Telolet",
+	"Mandor Odong",
+	"Preman Pasar",
+	"Bandar Durian"
+];
 // src/core/math.ts
 var clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 var clamp01 = (v) => clamp(v, 0, 1);
@@ -4886,424 +5303,6 @@ function terrainShape(x, z) {
 	h += (z > 12 && z < 82 && x > -16 && x < 16 && ax > 9 ? 1 : 0) * .25 * Math.sin(x * .5) * Math.sin(z * .35);
 	return h;
 }
-// src/core/defs.ts
-var DT = 1 / 60;
-var RULES = {
-	gravity: 20,
-	countdown: 3.5,
-	matchTime: 300,
-	killGoal: 10,
-	endTime: 12,
-	respawn: 3,
-	spawnShield: 2.5,
-	gunRange: 75,
-	gunDamage: 1.7,
-	gunInterval: .1,
-	gunCone: .24,
-	gunHeat: .042,
-	gunCool: .24,
-	pickupRespawn: 12,
-	repair: 35,
-	specialPerSec: 3.2,
-	specialPerDamage: .7,
-	turboDrain: 30,
-	turboRegen: 11
-};
-var WEAPON = {
-	rocket: 0,
-	homing: 1,
-	mine: 2
-};
-var WEAPONS = [
-	{
-		name: "Roket petasan",
-		short: "Roket",
-		pickup: 5,
-		max: 15,
-		start: 3,
-		cooldown: .45
-	},
-	{
-		name: "Petasan kejar",
-		short: "Kejar",
-		pickup: 3,
-		max: 9,
-		start: 1,
-		cooldown: .7
-	},
-	{
-		name: "Tabung melon",
-		short: "Ranjau",
-		pickup: 3,
-		max: 9,
-		start: 1,
-		cooldown: .6
-	}
-];
-var PICKUP = {
-	rocket: 0,
-	homing: 1,
-	mine: 2,
-	repair: 3,
-	turbo: 4
-};
-var PROJ = {
-	rocket: 0,
-	homing: 1,
-	mine: 2,
-	tire: 3,
-	barrel: 4,
-	durian: 5,
-	smoke: 6,
-	scrap: 7,
-	rooster: 8
-};
-/** Penyebab hancurnya kendaraan; dikirim di EV.kill untuk teks dan tantangan. */
-var CAUSE = {
-	none: 0,
-	gun: 1,
-	ram: 2,
-	rocket: 3,
-	homing: 4,
-	mine: 5,
-	special: 6,
-	boom: 7,
-	crash: 8
-};
-var VEHICLES = [
-	{
-		name: "Angkot",
-		driver: "Bang Jali",
-		blurb: "Serba bisa. Ngetem di mana saja, nyerang dari mana saja.",
-		special: "tire",
-		specialName: "Ban serep",
-		specialHint: "Ban menggelinding mengejar musuh",
-		mass: 1.5,
-		hp: 123,
-		accel: 19,
-		maxSpeed: 31,
-		turn: 2.35,
-		grip: 6.5,
-		hw: .95,
-		hh: .95,
-		hl: 2.1,
-		ride: 1.05,
-		wheelR: .38,
-		wheelX: .82,
-		wheelF: 1.3,
-		wheelB: -1.3,
-		pitch: 1,
-		stats: {
-			speed: 3,
-			armor: 3,
-			power: 3
-		}
-	},
-	{
-		name: "Bajaj",
-		driver: "Mpok Siti",
-		blurb: "Kecil dan lincah. Beloknya cuma dia dan Tuhan yang tahu.",
-		special: "smoke",
-		specialName: "Asap knalpot",
-		specialHint: "Jejak asap yang melukai dan memperlambat",
-		mass: .8,
-		hp: 114,
-		accel: 25,
-		maxSpeed: 36,
-		turn: 3,
-		grip: 7.5,
-		hw: .72,
-		hh: .88,
-		hl: 1.4,
-		ride: .98,
-		wheelR: .3,
-		wheelX: .6,
-		wheelF: .95,
-		wheelB: -.85,
-		pitch: 1.55,
-		stats: {
-			speed: 5,
-			armor: 1,
-			power: 3
-		}
-	},
-	{
-		name: "Truk oleng",
-		driver: "Cak Ndut",
-		blurb: "Berat dan bandel. Muatannya sering jatuh ke muka orang.",
-		special: "barrels",
-		specialName: "Muatan tumpah",
-		specialHint: "Menjatuhkan drum peledak ke belakang",
-		mass: 3.1,
-		hp: 134,
-		accel: 15,
-		maxSpeed: 27.5,
-		turn: 1.95,
-		grip: 5.2,
-		hw: 1.25,
-		hh: 1.45,
-		hl: 3.5,
-		ride: 1.5,
-		wheelR: .52,
-		wheelX: 1.06,
-		wheelF: 2.25,
-		wheelB: -2,
-		pitch: .68,
-		stats: {
-			speed: 2,
-			armor: 4,
-			power: 5
-		}
-	},
-	{
-		name: "Bus malam",
-		driver: "Uda Rizal",
-		blurb: "Raja jalur lintas. Sekali klakson, satu kampung minggir.",
-		special: "telolet",
-		specialName: "Klakson telolet",
-		specialHint: "Gelombang suara yang melempar musuh di sekitar",
-		mass: 3.6,
-		hp: 133,
-		accel: 14,
-		maxSpeed: 29,
-		turn: 1.75,
-		grip: 5.6,
-		hw: 1.3,
-		hh: 1.5,
-		hl: 4.5,
-		ride: 1.55,
-		wheelR: .52,
-		wheelX: 1.1,
-		wheelF: 3,
-		wheelB: -2.6,
-		pitch: .6,
-		stats: {
-			speed: 2,
-			armor: 5,
-			power: 3
-		}
-	},
-	{
-		name: "Pikap sayur",
-		driver: "Kang Dadang",
-		blurb: "Berangkat subuh bawa durian, pulang bawa kemenangan.",
-		special: "durian",
-		specialName: "Hujan durian",
-		specialHint: "Lima durian jatuh di sekitar target",
-		mass: 1.8,
-		hp: 143,
-		accel: 20,
-		maxSpeed: 32.5,
-		turn: 2.25,
-		grip: 5.9,
-		hw: .95,
-		hh: .9,
-		hl: 2.35,
-		ride: 1,
-		wheelR: .4,
-		wheelX: .84,
-		wheelF: 1.5,
-		wheelB: -1.4,
-		pitch: .9,
-		stats: {
-			speed: 4,
-			armor: 3,
-			power: 4
-		}
-	},
-	{
-		name: "Bentor",
-		driver: "Mbah Karto",
-		blurb: "Becak pakai mesin motor. Kandang ayamnya ikut dibawa perang.",
-		special: "rooster",
-		specialName: "Ayam jago",
-		specialHint: "Tiga ayam aduan mengejar musuh masing-masing",
-		mass: .95,
-		hp: 110,
-		accel: 24,
-		maxSpeed: 35,
-		turn: 2.8,
-		grip: 7,
-		hw: .78,
-		hh: .86,
-		hl: 1.7,
-		ride: .98,
-		wheelR: .38,
-		wheelX: .68,
-		wheelF: 1.05,
-		wheelB: -1.2,
-		pitch: 1.35,
-		stats: {
-			speed: 5,
-			armor: 2,
-			power: 4
-		}
-	},
-	{
-		name: "Odong-odong",
-		driver: "Teh Ninih",
-		blurb: "Lagunya bikin anak senang, putarannya bikin lawan muntah.",
-		special: "vortex",
-		specialName: "Komidi putar",
-		specialHint: "Menyedot musuh sekitar, memutar, lalu melempar",
-		mass: 2.3,
-		hp: 128,
-		accel: 17.5,
-		maxSpeed: 30,
-		turn: 2.1,
-		grip: 5.8,
-		hw: 1.08,
-		hh: 1.25,
-		hl: 2.7,
-		ride: 1.3,
-		wheelR: .42,
-		wheelX: .92,
-		wheelF: 1.75,
-		wheelB: -1.6,
-		pitch: .8,
-		stats: {
-			speed: 3,
-			armor: 4,
-			power: 5
-		}
-	}
-].map((d) => ({
-	...d,
-	dmg: 1,
-	charge: 1,
-	ammo: 0,
-	scale: 1
-}));
-var NO_KIT = {
-	engine: 0,
-	body: 0,
-	gun: 0,
-	jurus: 0
-};
-var KIT_STEP = {
-	accel: .06,
-	speed: .035,
-	hp: .1,
-	dmg: .08,
-	charge: .15,
-	ammo: 1
-};
-/** Turunan definisi kendaraan: hasil upgrade pemain, atau musuh yang dilemahkan, dikuatkan, dan dibesarkan. */
-function tune(d, o) {
-	const k = o.kit ?? NO_KIT, s = o.scale ?? 1;
-	return {
-		...d,
-		hp: Math.round(d.hp * (1 + k.body * KIT_STEP.hp) * (o.hp ?? 1)),
-		accel: d.accel * (1 + k.engine * KIT_STEP.accel),
-		maxSpeed: d.maxSpeed * (1 + k.engine * KIT_STEP.speed),
-		dmg: (1 + k.gun * KIT_STEP.dmg) * (o.dmg ?? 1),
-		charge: 1 + k.jurus * KIT_STEP.charge,
-		ammo: k.gun * KIT_STEP.ammo,
-		mass: d.mass * s * s,
-		hw: d.hw * s,
-		hh: d.hh * s,
-		hl: d.hl * s,
-		ride: d.ride * s,
-		wheelR: d.wheelR * s,
-		wheelX: d.wheelX * s,
-		wheelF: d.wheelF * s,
-		wheelB: d.wheelB * s,
-		scale: s
-	};
-}
-/** Aturan rongsokan dan mode Bertahan. */
-var SCRAP = {
-	value: 5,
-	drop: 4,
-	bossDrop: 10,
-	ttl: 18,
-	pull: 7
-};
-var WAVE = {
-	lives: 3,
-	first: 3,
-	rest: 7,
-	boss: 5,
-	maxFoes: 5,
-	respawn: 3
-};
-var BTN = {
-	gun: 1,
-	fire: 2,
-	special: 4,
-	turbo: 8,
-	handbrake: 16,
-	horn: 32
-};
-var emptyCmd = () => ({
-	steer: 0,
-	throttle: 0,
-	btn: 0,
-	weapon: 0
-});
-var packAxis = (v) => Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(1, v)) * 127) : 0;
-var EV = {
-	shot: 0,
-	launch: 1,
-	explode: 2,
-	hit: 3,
-	kill: 4,
-	pickup: 5,
-	smash: 6,
-	telolet: 7,
-	respawn: 8,
-	land: 9,
-	clang: 10,
-	special: 11,
-	horn: 12,
-	empty: 13,
-	start: 14,
-	end: 15,
-	scrap: 16,
-	wave: 17,
-	fling: 18,
-	civ: 19
-};
-var DIFFICULTY = [
-	{
-		name: "Santai",
-		aim: .16,
-		react: .9,
-		damage: .55,
-		fireRate: .45
-	},
-	{
-		name: "Jago",
-		aim: .09,
-		react: .5,
-		damage: .8,
-		fireRate: .75
-	},
-	{
-		name: "Ganas",
-		aim: .04,
-		react: .25,
-		damage: 1,
-		fireRate: 1
-	}
-];
-var BOT_NAMES = [
-	"Mas Bro",
-	"Pakde Kumis",
-	"Neng Ayu",
-	"Ucok",
-	"Daeng",
-	"Mbah Gas",
-	"Aa Gondrong",
-	"Cik Lela"
-];
-var BOSS_NAMES = [
-	"Juragan Truk",
-	"Raja Telolet",
-	"Mandor Odong",
-	"Preman Pasar",
-	"Bandar Durian"
-];
 // src/core/vehicle.ts
 var SUSP = .15;
 var SPRING = RULES.gravity / SUSP / 4;
@@ -7815,15 +7814,17 @@ var HOLD = 45;
 var Room = class {
 	code;
 	secret;
+	batch;
 	world;
 	clients = /* @__PURE__ */ new Map();
 	emptyFor = 0;
 	seats = [];
 	events = [];
 	inputs = [];
-	constructor(code, arena, level, /** room pribadi hanya bisa dimasuki lewat kode */ secret = false) {
+	constructor(code, arena, level, /** room pribadi hanya bisa dimasuki lewat kode */ secret = false, batch = 1) {
 		this.code = code;
 		this.secret = secret;
+		this.batch = batch;
 		this.world = new World(Math.random() * 2 ** 31 | 0, arena);
 		this.world.difficulty = level;
 		this.world.fillBots(6);
@@ -7845,7 +7846,7 @@ var Room = class {
 		this.seats = this.seats.filter((s) => s.id !== id);
 		const client = {
 			ws,
-			token: randomUUID(),
+			token: crypto.randomUUID(),
 			id,
 			name,
 			queue: [],
@@ -7866,7 +7867,8 @@ var Room = class {
 			t: "welcome",
 			id,
 			code: this.code,
-			token: client.token
+			token: client.token,
+			batch: this.batch
 		});
 		this.roster();
 		return true;
@@ -7966,6 +7968,140 @@ var Room = class {
 		if (ws.readyState === 1) ws.send(JSON.stringify(m));
 	}
 };
+// server/lobby.ts
+var LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+var SILENT = 25e3;
+var MAX_BYTES = 2048;
+var cleanName = (s) => {
+	return (typeof s === "string" ? s.replace(/[\p{C}<>]/gu, "").trim().slice(0, 14) : "") || "Pemain";
+};
+var cleanInt = (n, max) => Number.isInteger(n) && n >= 0 && n < max ? n : 0;
+/** Semua room di satu server. Tidak tahu soal Node atau Cloudflare, jadi aturannya sama di keduanya. */
+var Lobby = class {
+	opts;
+	rooms = /* @__PURE__ */ new Map();
+	links = /* @__PURE__ */ new Map();
+	arena = new Arena();
+	acc = 0;
+	last = NaN;
+	sweepAt = 0;
+	/** batch: pemain mengumpulkan sekian langkah input per paket; makin besar makin hemat jatah pesan. */
+	constructor(opts) {
+		this.opts = opts;
+	}
+	get players() {
+		return this.links.size;
+	}
+	get idle() {
+		return this.rooms.size === 0 && this.links.size === 0;
+	}
+	newCode() {
+		for (;;) {
+			let c = "";
+			for (let i = 0; i < 4; i++) c += LETTERS[Math.random() * 24 | 0];
+			if (!this.rooms.has(c)) return c;
+		}
+	}
+	/** near: dari jaringan rumah sendiri, jadi "main cepat" boleh masuk ke room yang dibuat keluarga. */
+	connect(ws, near) {
+		const { rooms, links, opts } = this;
+		if (links.size >= opts.maxRooms * 6 + 40) {
+			ws.close();
+			return null;
+		}
+		let room = null;
+		let budget = 400;
+		let stamp = Date.now();
+		links.set(ws, stamp);
+		const idle = setTimeout(() => {
+			if (!room) ws.close();
+		}, 1e4);
+		const fail = (msg) => {
+			ws.send(JSON.stringify({
+				t: "err",
+				msg
+			}));
+			ws.close();
+		};
+		return {
+			closed: () => {
+				clearTimeout(idle);
+				links.delete(ws);
+				room?.leave(ws);
+			},
+			message: (raw) => {
+				if (raw.length > MAX_BYTES) return ws.terminate();
+				const now = Date.now();
+				budget = Math.min(400, budget + (now - stamp) * .2);
+				stamp = now;
+				links.set(ws, now);
+				if (--budget < 0) return ws.terminate();
+				if (typeof raw !== "string") {
+					const d = decodeInputs(raw);
+					if (d && room) room.input(ws, d.seq, d.cmds);
+					return;
+				}
+				let m;
+				try {
+					m = JSON.parse(raw);
+				} catch {
+					return;
+				}
+				if (!m || typeof m !== "object") return;
+				if (m.t === "ping") return ws.send(JSON.stringify({
+					t: "pong",
+					n: Number(m.n) || 0
+				}));
+				if (m.t === "def") return room?.setDef(ws, m.def);
+				if (m.t === "bye") {
+					room?.leave(ws, true);
+					return ws.close();
+				}
+				if (room) return;
+				if (m.v !== 3) return fail("Versi game berbeda dengan server. Muat ulang halaman.");
+				const name = cleanName(m.name), def = cleanInt(m.def, VEHICLES.length);
+				if (m.t === "join") {
+					const r = rooms.get(String(m.code ?? "").toUpperCase().trim());
+					if (!r) return fail("Kode room tidak ditemukan. Cek lagi kodenya.");
+					const token = typeof m.token === "string" ? m.token.slice(0, 64) : "";
+					if (!r.join(ws, name, def, token)) return fail("Room sudah penuh (6 pemain).");
+					room = r;
+					return;
+				}
+				if (m.t === "quick") room = [...rooms.values()].filter((r) => !r.full && (near || !r.secret)).sort((a, b) => b.clients.size - a.clients.size)[0] ?? null;
+				if (!room) {
+					if (m.t !== "create" && m.t !== "quick") return;
+					if (rooms.size >= opts.maxRooms) return fail("Server sedang penuh. Coba lagi sebentar.");
+					const code = this.newCode();
+					room = new Room(code, this.arena, m.t === "create" ? cleanInt(m.level, DIFFICULTY.length) : 1, m.t === "create", opts.batch);
+					rooms.set(code, room);
+				}
+				room.join(ws, name, def);
+			}
+		};
+	}
+	/** Dipanggil sesering mungkin; menjalankan langkah simulasi sesuai waktu yang benar-benar lewat. */
+	tick(now) {
+		this.acc += Number.isNaN(this.last) ? 0 : Math.min(.25, Math.max(0, now - this.last) / 1e3);
+		this.last = now;
+		while (this.acc >= DT) {
+			this.acc -= DT;
+			for (const [code, r] of this.rooms) {
+				r.step();
+				if (r.emptyFor > 50) this.rooms.delete(code);
+			}
+		}
+		if (now < this.sweepAt) return;
+		this.sweepAt = now + 5e3;
+		const t = Date.now();
+		for (const [ws, heard] of [...this.links]) if (t - heard > SILENT) ws.terminate();
+	}
+	/** Lupakan jam terakhir, supaya waktu tidur tidak dikejar saat bangun. */
+	rest() {
+		this.last = NaN;
+		this.acc = 0;
+	}
+};
 // server/app.ts
 var MIME = {
 	".html": "text/html; charset=utf-8",
@@ -7979,10 +8115,8 @@ var MIME = {
 	".ico": "image/x-icon",
 	".txt": "text/plain; charset=utf-8"
 };
-var LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 /** Server kecil di internet sebaiknya lebih sedikit; atur lewat MAX_ROOMS. */
 var MAX_ROOMS = Math.max(1, Number(process.env.MAX_ROOMS) || 40);
-var SILENT = 25e3;
 /** Permintaan dari jaringan rumah sendiri, bukan lewat perantara internet. */
 function nearby(req) {
 	if (req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || req.headers["cf-connecting-ip"]) return false;
@@ -8004,13 +8138,11 @@ function lanAddresses() {
 	}
 	return out.sort((a, b) => a.score - b.score).map((x) => x.ip);
 }
-var cleanName = (s) => {
-	return (typeof s === "string" ? s.replace(/[\p{C}<>]/gu, "").trim().slice(0, 14) : "") || "Pemain";
-};
-var cleanInt = (n, max) => Number.isInteger(n) && n >= 0 && n < max ? n : 0;
 function startServer(opts) {
-	const arena = new Arena();
-	const rooms = /* @__PURE__ */ new Map();
+	const lobby = new Lobby({
+		maxRooms: MAX_ROOMS,
+		batch: 1
+	}), { rooms } = lobby;
 	let port = opts.port;
 	const packed = /* @__PURE__ */ new Map();
 	const http = createServer((req, res) => {
@@ -8059,109 +8191,19 @@ function startServer(opts) {
 		res.writeHead(200, head);
 		createReadStream(file).pipe(res);
 	});
-	const heard = /* @__PURE__ */ new WeakMap();
 	const wss = new import_websocket_server.default({
 		server: http,
 		path: "/ws",
 		maxPayload: 2048
 	});
-	const newCode = () => {
-		for (;;) {
-			let c = "";
-			for (let i = 0; i < 4; i++) c += LETTERS[Math.random() * 24 | 0];
-			if (!rooms.has(c)) return c;
-		}
-	};
-	const fail = (ws, msg) => {
-		ws.send(JSON.stringify({
-			t: "err",
-			msg
-		}));
-		ws.close();
-	};
 	wss.on("connection", (ws, req) => {
-		if (wss.clients.size > MAX_ROOMS * 6 + 40) return ws.close();
-		const near = nearby(req);
-		let room = null;
-		let budget = 400;
-		let stamp = Date.now();
-		const idle = setTimeout(() => {
-			if (!room) ws.close();
-		}, 1e4);
-		heard.set(ws, Date.now());
+		const h = lobby.connect(ws, nearby(req));
+		if (!h) return;
 		ws.on("error", () => ws.terminate());
-		ws.on("close", () => {
-			clearTimeout(idle);
-			room?.leave(ws);
-		});
-		ws.on("message", (raw, isBinary) => {
-			const now = Date.now();
-			budget = Math.min(400, budget + (now - stamp) * .2);
-			stamp = now;
-			heard.set(ws, now);
-			if (--budget < 0) return ws.terminate();
-			if (isBinary) {
-				const d = decodeInputs(raw);
-				if (d && room) room.input(ws, d.seq, d.cmds);
-				return;
-			}
-			let m;
-			try {
-				m = JSON.parse(String(raw));
-			} catch {
-				return;
-			}
-			if (!m || typeof m !== "object") return;
-			if (m.t === "ping") return ws.send(JSON.stringify({
-				t: "pong",
-				n: Number(m.n) || 0
-			}));
-			if (m.t === "def") return room?.setDef(ws, m.def);
-			if (m.t === "bye") {
-				room?.leave(ws, true);
-				return ws.close();
-			}
-			if (room) return;
-			if (m.v !== 3) return fail(ws, "Versi game berbeda dengan server. Muat ulang halaman.");
-			const name = cleanName(m.name);
-			const def = cleanInt(m.def, VEHICLES.length);
-			let token = "";
-			if (m.t === "join") {
-				const r = rooms.get(String(m.code ?? "").toUpperCase().trim());
-				if (!r) return fail(ws, "Kode room tidak ditemukan. Cek lagi kodenya.");
-				token = typeof m.token === "string" ? m.token.slice(0, 64) : "";
-				if (!r.join(ws, name, def, token)) return fail(ws, "Room sudah penuh (6 pemain).");
-				room = r;
-				return;
-			} else if (m.t === "quick") room = [...rooms.values()].filter((r) => !r.full && (near || !r.secret)).sort((a, b) => b.clients.size - a.clients.size)[0] ?? null;
-			if (!room) {
-				if (m.t !== "create" && m.t !== "quick") return;
-				if (rooms.size >= MAX_ROOMS) return fail(ws, "Server sedang penuh. Coba lagi sebentar.");
-				const code = newCode();
-				room = new Room(code, arena, m.t === "create" ? cleanInt(m.level, DIFFICULTY.length) : 1, m.t === "create");
-				rooms.set(code, room);
-			}
-			room.join(ws, name, def);
-		});
+		ws.on("close", () => h.closed());
+		ws.on("message", (raw, isBinary) => h.message(isBinary ? raw : String(raw)));
 	});
-	const sweep = setInterval(() => {
-		const now = Date.now();
-		for (const c of wss.clients) if (now - (heard.get(c) ?? now) > SILENT) c.terminate();
-	}, 5e3);
-	let last = performance.now();
-	let acc = 0;
-	const timer = setInterval(() => {
-		const now = performance.now();
-		acc += Math.min(.25, (now - last) / 1e3);
-		last = now;
-		while (acc >= DT) {
-			acc -= DT;
-			for (const [code, r] of rooms) {
-				r.step();
-				if (r.emptyFor > 50) rooms.delete(code);
-			}
-		}
-	}, 8);
+	const timer = setInterval(() => lobby.tick(performance.now()), 8);
 	return new Promise((resolve, reject) => {
 		http.on("error", reject);
 		http.listen(opts.port, opts.host ?? "0.0.0.0", () => {
@@ -8172,7 +8214,6 @@ function startServer(opts) {
 				rooms,
 				close: () => {
 					clearInterval(timer);
-					clearInterval(sweep);
 					wss.clients.forEach((c) => c.terminate());
 					wss.close();
 					http.close();

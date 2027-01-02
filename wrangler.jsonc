@@ -1,0 +1,10 @@
+// Pemasangan di Cloudflare Workers: klik dua kali "Pasang di Internet.bat".
+{
+  "name": "vigilate",
+  "main": "server/cloudflare.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/ws", "/info"] },
+  "durable_objects": { "bindings": [{ "name": "PUSAT", "class_name": "Pusat" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Pusat"] }],
+  "vars": { "MAX_ROOMS": "5" }
+}

@@ -3,22 +3,18 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { WebSocketServer, type WebSocket } from 'ws';
-import { Arena } from '../src/core/arena';
-import { DIFFICULTY, DT, VEHICLES } from '../src/core/defs';
-import type { ClientMsg } from '../src/net/protocol';
-import { decodeInputs, PROTOCOL } from '../src/net/protocol';
-import { Room } from './room';
+import { WebSocketServer } from 'ws';
+import { PROTOCOL } from '../src/net/protocol';
+import { Lobby } from './lobby';
+import type { Room } from './room';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
 };
-const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // tanpa I dan O supaya tidak tertukar angka
 /** Server kecil di internet sebaiknya lebih sedikit; atur lewat MAX_ROOMS. */
 const MAX_ROOMS = Math.max(1, Number(process.env.MAX_ROOMS) || 40);
-const SILENT = 25_000; // sambungan tanpa kabar selama ini dianggap putus
 
 /** Permintaan dari jaringan rumah sendiri, bukan lewat perantara internet. */
 function nearby(req: IncomingMessage): boolean {
@@ -42,12 +38,6 @@ export function lanAddresses(): string[] {
   return out.sort((a, b) => a.score - b.score).map((x) => x.ip);
 }
 
-const cleanName = (s: unknown): string => {
-  const t = typeof s === 'string' ? s.replace(/[\p{C}<>]/gu, '').trim().slice(0, 14) : '';
-  return t || 'Pemain';
-};
-const cleanInt = (n: unknown, max: number): number => (Number.isInteger(n) && (n as number) >= 0 && (n as number) < max ? (n as number) : 0);
-
 export interface GameServer {
   http: Server;
   rooms: Map<string, Room>;
@@ -55,8 +45,7 @@ export interface GameServer {
 }
 
 export function startServer(opts: { port: number; root: string; host?: string }): Promise<GameServer> {
-  const arena = new Arena();
-  const rooms = new Map<string, Room>();
+  const lobby = new Lobby({ maxRooms: MAX_ROOMS, batch: 1 }), { rooms } = lobby;
   let port = opts.port;
   const packed = new Map<string, { at: number; data: Buffer }>();
 
@@ -89,96 +78,15 @@ export function startServer(opts: { port: number; root: string; host?: string })
     createReadStream(file).pipe(res);
   });
 
-  const heard = new WeakMap<WebSocket, number>();
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 2048 });
-
-  const newCode = (): string => {
-    for (;;) {
-      let c = '';
-      for (let i = 0; i < 4; i++) c += LETTERS[(Math.random() * LETTERS.length) | 0];
-      if (!rooms.has(c)) return c;
-    }
-  };
-  const fail = (ws: WebSocket, msg: string): void => {
-    ws.send(JSON.stringify({ t: 'err', msg }));
-    ws.close();
-  };
-
   wss.on('connection', (ws, req) => {
-    if (wss.clients.size > MAX_ROOMS * 6 + 40) return ws.close();
-    const near = nearby(req);
-    let room: Room | null = null;
-    let budget = 400; // batas pesan per detik, dipulihkan pelan-pelan
-    let stamp = Date.now();
-    const idle = setTimeout(() => { if (!room) ws.close(); }, 10_000);
-    heard.set(ws, Date.now());
+    const h = lobby.connect(ws, nearby(req));
+    if (!h) return;
     ws.on('error', () => ws.terminate());
-    ws.on('close', () => {
-      clearTimeout(idle);
-      room?.leave(ws);
-    });
-    ws.on('message', (raw, isBinary) => {
-      const now = Date.now();
-      budget = Math.min(400, budget + (now - stamp) * 0.2);
-      stamp = now;
-      heard.set(ws, now);
-      if (--budget < 0) return ws.terminate();
-      if (isBinary) {
-        const d = decodeInputs(raw as Buffer);
-        if (d && room) room.input(ws, d.seq, d.cmds);
-        return;
-      }
-      let m: ClientMsg;
-      try {
-        m = JSON.parse(String(raw)) as ClientMsg;
-      } catch {
-        return;
-      }
-      if (!m || typeof m !== 'object') return;
-      if (m.t === 'ping') return ws.send(JSON.stringify({ t: 'pong', n: Number(m.n) || 0 }));
-      if (m.t === 'def') return room?.setDef(ws, m.def);
-      if (m.t === 'bye') { room?.leave(ws, true); return ws.close(); }
-      if (room) return;
-      if (m.v !== PROTOCOL) return fail(ws, 'Versi game berbeda dengan server. Muat ulang halaman.');
-      const name = cleanName(m.name);
-      const def = cleanInt(m.def, VEHICLES.length);
-      let token = '';
-      if (m.t === 'join') {
-        const r = rooms.get(String(m.code ?? '').toUpperCase().trim());
-        if (!r) return fail(ws, 'Kode room tidak ditemukan. Cek lagi kodenya.');
-        token = typeof m.token === 'string' ? m.token.slice(0, 64) : '';
-        if (!r.join(ws, name, def, token)) return fail(ws, 'Room sudah penuh (6 pemain).');
-        room = r;
-        return;
-      } else if (m.t === 'quick') {
-        room = [...rooms.values()].filter((r) => !r.full && (near || !r.secret)).sort((a, b) => b.clients.size - a.clients.size)[0] ?? null;
-      }
-      if (!room) {
-        if (m.t !== 'create' && m.t !== 'quick') return;
-        if (rooms.size >= MAX_ROOMS) return fail(ws, 'Server sedang penuh. Coba lagi sebentar.');
-        const code = newCode();
-        room = new Room(code, arena, m.t === 'create' ? cleanInt(m.level, DIFFICULTY.length) : 1, m.t === 'create');
-        rooms.set(code, room);
-      }
-      room.join(ws, name, def);
-    });
+    ws.on('close', () => h.closed());
+    ws.on('message', (raw, isBinary) => h.message(isBinary ? (raw as Buffer) : String(raw)));
   });
-
-  const sweep = setInterval(() => { const now = Date.now(); for (const c of wss.clients) if (now - (heard.get(c) ?? now) > SILENT) c.terminate(); }, 5000);
-  let last = performance.now();
-  let acc = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    acc += Math.min(0.25, (now - last) / 1000);
-    last = now;
-    while (acc >= DT) {
-      acc -= DT;
-      for (const [code, r] of rooms) {
-        r.step();
-        if (r.emptyFor > 50) rooms.delete(code);
-      }
-    }
-  }, 8);
+  const timer = setInterval(() => lobby.tick(performance.now()), 8);
 
   return new Promise((resolve, reject) => {
     http.on('error', reject);
@@ -190,7 +98,6 @@ export function startServer(opts: { port: number; root: string; host?: string })
         rooms,
         close: () => {
           clearInterval(timer);
-          clearInterval(sweep);
           wss.clients.forEach((c) => c.terminate());
           wss.close();
           http.close();

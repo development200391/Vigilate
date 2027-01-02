@@ -1,18 +1,17 @@
-import { randomUUID } from 'node:crypto';
-import type { WebSocket } from 'ws';
 import type { Arena } from '../src/core/arena';
 import type { InputCmd, SimEvent } from '../src/core/defs';
 import { DT, emptyCmd, MAX_PLAYERS, VEHICLES } from '../src/core/defs';
 import { World } from '../src/core/world';
 import type { ServerMsg } from '../src/net/protocol';
 import { encodeSnapshot, patchAck, SNAP_EVERY } from '../src/net/protocol';
+import type { Link } from './lobby';
 
 /** Kursi pemain yang sinyalnya putus: mobilnya dijalankan bot sampai dia kembali atau waktunya habis. */
 interface Seat { id: number; token: string; left: number }
 const HOLD = 45;
 
 interface Client {
-  ws: WebSocket;
+  ws: Link;
   token: string;
   id: number;
   name: string;
@@ -27,13 +26,13 @@ interface Client {
 /** Satu room: dunia berjalan di server, pemain hanya mengirim input. */
 export class Room {
   readonly world: World;
-  readonly clients = new Map<WebSocket, Client>();
+  readonly clients = new Map<Link, Client>();
   emptyFor = 0;
   private seats: Seat[] = [];
   private events: SimEvent[] = [];
   private inputs: (InputCmd | null)[] = [];
 
-  constructor(readonly code: string, arena: Arena, level: number, /** room pribadi hanya bisa dimasuki lewat kode */ readonly secret = false) {
+  constructor(readonly code: string, arena: Arena, level: number, /** room pribadi hanya bisa dimasuki lewat kode */ readonly secret = false, private readonly batch = 1) {
     this.world = new World((Math.random() * 2 ** 31) | 0, arena);
     this.world.difficulty = level;
     this.world.fillBots(MAX_PLAYERS);
@@ -45,7 +44,7 @@ export class Room {
     return this.clients.size >= MAX_PLAYERS;
   }
 
-  join(ws: WebSocket, name: string, def: number, token = ''): boolean {
+  join(ws: Link, name: string, def: number, token = ''): boolean {
     // sambungan lama yang belum ketahuan putus digantikan oleh yang baru
     for (const c of [...this.clients.values()]) if (token && c.token === token) { this.leave(c.ws); c.ws.terminate(); }
     const back = this.seats.find((s) => s.token === token);
@@ -54,7 +53,7 @@ export class Room {
     // ambil alih kursi bot dengan skor terendah; kursi yang sedang ditahan dipakai paling akhir
     const id = back?.id ?? this.world.vehicles.filter((v) => !taken.has(v.id)).sort((a, b) => Number(held.has(a.id)) - Number(held.has(b.id)) || a.kills - b.kills)[0].id;
     this.seats = this.seats.filter((s) => s.id !== id);
-    const client: Client = { ws, token: randomUUID(), id, name, queue: [], lastSeq: 0, ack: 0, last: emptyCmd(), nextDef: def, starved: 0 };
+    const client: Client = { ws, token: crypto.randomUUID(), id, name, queue: [], lastSeq: 0, ack: 0, last: emptyCmd(), nextDef: def, starved: 0 };
     this.clients.set(ws, client);
     if (back) this.world.vehicles[id].isBot = false; // mobil, poin, dan darahnya dilanjutkan
     else {
@@ -62,13 +61,13 @@ export class Room {
       if (this.clients.size === 1 && !this.seats.length) this.world.startMatch();
     }
     this.emptyFor = 0;
-    this.sendTo(ws, { t: 'welcome', id, code: this.code, token: client.token });
+    this.sendTo(ws, { t: 'welcome', id, code: this.code, token: client.token, batch: this.batch });
     this.roster();
     return true;
   }
 
   /** gone: pemain memang keluar. Kalau cuma putus, kursinya ditahan dulu. */
-  leave(ws: WebSocket, gone = false): void {
+  leave(ws: Link, gone = false): void {
     const c = this.clients.get(ws);
     if (!c) return;
     this.clients.delete(ws);
@@ -85,12 +84,12 @@ export class Room {
     this.world.fillBots(MAX_PLAYERS);
   }
 
-  setDef(ws: WebSocket, def: number): void {
+  setDef(ws: Link, def: number): void {
     const c = this.clients.get(ws);
     if (c && Number.isInteger(def) && def >= 0 && def < VEHICLES.length) c.nextDef = def;
   }
 
-  input(ws: WebSocket, seq: number, cmds: InputCmd[]): void {
+  input(ws: Link, seq: number, cmds: InputCmd[]): void {
     const c = this.clients.get(ws);
     if (!c) return;
     cmds.forEach((cmd, i) => {
@@ -150,7 +149,7 @@ export class Room {
     const players = this.world.vehicles.filter((v) => v.active).map((v) => ({ id: v.id, name: v.name, def: v.defIdx, bot: v.isBot }));
     for (const c of this.clients.values()) this.sendTo(c.ws, { t: 'roster', players });
   }
-  private sendTo(ws: WebSocket, m: ServerMsg): void {
+  private sendTo(ws: Link, m: ServerMsg): void {
     if (ws.readyState === 1) ws.send(JSON.stringify(m));
   }
 }

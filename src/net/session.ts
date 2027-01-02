@@ -135,6 +135,8 @@ export class NetSession implements Session {
   private events: SimEvent[] = [];
   private pending: { seq: number; cmd: InputCmd }[] = [];
   private outbox: InputCmd[] = [];
+  /** Langkah input per paket; server yang jatah pesannya terbatas memintanya lebih besar */
+  private batch = 1;
   private seq = 0;
   private acc = 0;
   private clock = 0;
@@ -212,6 +214,7 @@ export class NetSession implements Session {
         this.localId = m.id;
         this.code = m.code;
         this.token = m.token;
+        this.batch = Math.min(4, Math.max(1, m.batch ?? 1));
         // mulai bersih: nomor input dan jam server dihitung ulang dari sambungan ini
         this.snaps = []; this.pending = []; this.outbox = [];
         this.seq = this.acc = 0;
@@ -324,7 +327,7 @@ export class NetSession implements Session {
       this.prev.q.copy(v.q);
       if (v.alive && this.world.phase === 1) stepVehicle(v, cmd, this.world.arena, this.world.propAlive, DT, null);
     }
-    if (this.outbox.length && this.ws.readyState === 1) {
+    if (this.outbox.length >= this.batch && this.ws.readyState === 1) {
       this.ws.send(encodeInputs(this.seq - this.outbox.length + 1, this.outbox) as Uint8Array<ArrayBuffer>);
       this.outbox.length = 0;
     }
